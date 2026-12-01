@@ -44,8 +44,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.KyThi
                 txtTimKT.Text = "";
                 txtTimTG.Text = "";
 
-                ddlKhoaHoc.DataSource = kncsdl.DocDuLieu("SELECT makhoahoc, tenkhoahoc FROM KHOAHOC ORDER BY tenkhoahoc");
-                ddlKhoaHoc.DataTextField = "tenkhoahoc"; ddlKhoaHoc.DataValueField = "makhoahoc"; ddlKhoaHoc.DataBind();
+                TaiKhoaHocGanKyThi();
 
                 if (LaHocVien)
                 {
@@ -76,6 +75,60 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.KyThi
                 }
                 TaiHocVienTheoKyThi();
                 TinhDiemChuyenCanTuDiemDanh();
+            }
+        }
+
+        private void TaiKhoaHocGanKyThi()
+        {
+            ddlKhoaHoc.Items.Clear();
+
+            string sql = @"SELECT l.malop, l.tenlop, l.makhoahoc, kh.tenkhoahoc, kh.thoigianhoc, l.ngaykhaigiang,
+                                  ISNULL((SELECT TOP 1 lh.thu FROM LICHHOC lh WHERE lh.malop = l.malop), N'Thứ 2, 4, 6') AS thuhoc,
+                                  (SELECT COUNT(*) FROM DANGKY dk WHERE dk.malop = l.malop) AS siso
+                           FROM LOPHOC l
+                           JOIN KHOAHOC kh ON l.makhoahoc = kh.makhoahoc
+                           WHERE ISNULL(l.dahuy, 0) = 0
+                             AND l.ngaykhaigiang IS NOT NULL
+                           ORDER BY l.ngaykhaigiang ASC";
+
+            DataTable dtLop = kncsdl.DocDuLieu(sql);
+            var maKhoaDaThem = new System.Collections.Generic.HashSet<string>();
+
+            foreach (DataRow r in dtLop.Rows)
+            {
+                int siSo = Convert.ToInt32(r["siso"]);
+                if (siSo == 0) continue;
+
+                DateTime ngayKG = Convert.ToDateTime(r["ngaykhaigiang"]).Date;
+                DateTime ngayKT = TinhNgayKetThucLop(ngayKG, r["thoigianhoc"]?.ToString() ?? "", r["thuhoc"]?.ToString() ?? "");
+                int soNgayConLai = (ngayKT - DateTime.Today).Days;
+
+                // Chỉ hiện lớp gần kỳ thi trước 2 tuần (14 ngày) và lớp vừa kết thúc trong 7 ngày qua chưa tạo kỳ thi
+                if (soNgayConLai <= 14 && soNgayConLai >= -7)
+                {
+                    string maKH = r["makhoahoc"].ToString();
+                    int daCoKyThi = Convert.ToInt32(kncsdl.LayGiaTriDon(
+                        "SELECT COUNT(*) FROM KYTHI WHERE makhoahoc=@kh AND ngaythi >= @kg",
+                        new[] { new SqlParameter("@kh", maKH), new SqlParameter("@kg", ngayKG) }));
+
+                    if (daCoKyThi == 0 && maKhoaDaThem.Add(maKH))
+                    {
+                        string trangThai = soNgayConLai > 0 ? $"còn {soNgayConLai} ngày" : (soNgayConLai == 0 ? "kết thúc hôm nay" : "đã kết thúc");
+                        string hienThi = $"{r["tenkhoahoc"]} — Lớp {r["tenlop"]} (KT: {ngayKT:dd/MM/yyyy}, {trangThai})";
+                        ddlKhoaHoc.Items.Add(new ListItem(hienThi, maKH));
+                    }
+                }
+            }
+
+            if (ddlKhoaHoc.Items.Count == 0)
+            {
+                ddlKhoaHoc.Items.Add(new ListItem("-- Chưa có lớp nào gần kỳ thi (trong 14 ngày tới) --", ""));
+                btnTaoKyThi.Enabled = false;
+            }
+            else
+            {
+                ddlKhoaHoc.Items.Insert(0, new ListItem("-- Chọn lớp sắp đến kỳ thi --", ""));
+                btnTaoKyThi.Enabled = true;
             }
         }
 
@@ -509,11 +562,13 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.KyThi
 
         private void LamMoiFormKT()
         {
+            TaiKhoaHocGanKyThi();
             ddlDotThi.SelectedIndex = 0;
             if (ddlNamThi.Items.FindByValue(DateTime.Now.Year.ToString()) != null)
                 ddlNamThi.SelectedValue = DateTime.Now.Year.ToString();
             txtNgayThi.Text = "";
             SinhMaKTMoi();
+            KiemTraNhacTaoKyThiTruoc2Tuan();
         }
 
         private void LamMoiFormTG()
@@ -528,6 +583,12 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.KyThi
             if (!LaQuanTriHoacNV)
             {
                 HienThongBao("Bạn không có quyền tạo kỳ thi!", true);
+                return;
+            }
+
+            if (string.IsNullOrEmpty(ddlKhoaHoc.SelectedValue))
+            {
+                HienThongBao("Vui lòng chọn lớp sắp đến kỳ thi hợp lệ (trong vòng 14 ngày)!", true);
                 return;
             }
 
@@ -639,7 +700,14 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.KyThi
                 {
                     DataRow r = dt.Rows[0];
                     txtMaKT.Text = r["makythi"].ToString();
-                    ddlKhoaHoc.SelectedValue = r["makhoahoc"].ToString();
+                    string maKHChon = r["makhoahoc"].ToString();
+                    if (ddlKhoaHoc.Items.FindByValue(maKHChon) == null)
+                    {
+                        object tenKH = kncsdl.LayGiaTriDon("SELECT tenkhoahoc FROM KHOAHOC WHERE makhoahoc=@kh",
+                            new[] { new SqlParameter("@kh", maKHChon) });
+                        ddlKhoaHoc.Items.Add(new ListItem((tenKH?.ToString() ?? maKHChon) + " (Ngoài khung 14 ngày)", maKHChon));
+                    }
+                    ddlKhoaHoc.SelectedValue = maKHChon;
 
                     string nk = r["nienkhoa"].ToString();
                     ddlDotThi.SelectedValue = nk.Contains("Đợt 2") ? "Đợt 2" : "Đợt 1";

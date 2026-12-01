@@ -40,7 +40,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.LopHoc
 
         protected void Page_Load(object sender, EventArgs e)
         {
-           
+
             DamBaoBangLichNghiBuTonTai();
 
             if (IsPostBack)
@@ -535,7 +535,70 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.LopHoc
             TaoBangLuoiThoiKhoaBieu();
         }
 
-        private void CapNhatLichHocChoLop(string maLop)
+        private bool ValidateVaLayKhungGio(out string khungGioChuan, out string loi)
+        {
+            khungGioChuan = "";
+            loi = "";
+
+            if (!TimeSpan.TryParse(txtGioBatDau.Text.Trim(), out TimeSpan gioBD) ||
+                !TimeSpan.TryParse(txtGioKetThuc.Text.Trim(), out TimeSpan gioKT))
+            {
+                loi = "Vui lòng chọn đầy đủ giờ bắt đầu và giờ kết thúc hợp lệ!";
+                return false;
+            }
+
+            if (gioKT <= gioBD)
+            {
+                loi = "Giờ kết thúc phải lớn hơn giờ bắt đầu!";
+                return false;
+            }
+
+            double soPhut = (gioKT - gioBD).TotalMinutes;
+            if (soPhut < 30 || soPhut > 300)
+            {
+                loi = "Thời lượng một buổi học phải từ 30 phút đến 5 tiếng!";
+                return false;
+            }
+
+            string caHoc = (ddlCaHoc.SelectedValue ?? "").ToLower();
+            if (caHoc.Contains("sáng") && gioBD.Hours >= 12)
+            {
+                loi = "Ca sáng phải bắt đầu trước 12:00!";
+                return false;
+            }
+            if (caHoc.Contains("chiều") && (gioBD.Hours < 12 || gioBD.Hours >= 18))
+            {
+                loi = "Ca chiều phải bắt đầu trong khoảng 12:00 - 17:59!";
+                return false;
+            }
+            if (caHoc.Contains("tối") && gioBD.Hours < 17)
+            {
+                loi = "Ca tối phải bắt đầu từ 17:00 trở đi!";
+                return false;
+            }
+
+            khungGioChuan = gioBD.ToString(@"hh\:mm") + " - " + gioKT.ToString(@"hh\:mm");
+            return true;
+        }
+
+        private void DoKhungGioVaoTimePicker(string khungGioDb)
+        {
+            txtGioBatDau.Text = "18:00";
+            txtGioKetThuc.Text = "20:30";
+
+            if (string.IsNullOrWhiteSpace(khungGioDb)) return;
+
+            string[] parts = khungGioDb.Split('-');
+            if (parts.Length == 2)
+            {
+                if (TimeSpan.TryParse(parts[0].Trim(), out TimeSpan bd))
+                    txtGioBatDau.Text = bd.ToString(@"hh\:mm");
+                if (TimeSpan.TryParse(parts[1].Trim(), out TimeSpan kt))
+                    txtGioKetThuc.Text = kt.ToString(@"hh\:mm");
+            }
+        }
+
+        private void CapNhatLichHocChoLop(string maLop, string khungGioChuan)
         {
             kncsdl.ThucThiLenh("DELETE FROM LICHHOC WHERE malop=@l", new[] { new SqlParameter("@l", maLop) });
             int count = Convert.ToInt32(kncsdl.LayGiaTriDon("SELECT COUNT(*) FROM LICHHOC")) + 1;
@@ -549,7 +612,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.LopHoc
                 new SqlParameter("@ca", ddlCaHoc.SelectedValue),
                 new SqlParameter("@ph", ddlPhongHoc.SelectedValue),
                 new SqlParameter("@thu", ddlThuHoc.SelectedValue),
-                new SqlParameter("@gio", txtGioHoc.Text.Trim()),
+                new SqlParameter("@gio", khungGioChuan),
                 new SqlParameter("@lop", maLop)
             });
         }
@@ -561,7 +624,9 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.LopHoc
             if (ddlKhoaHoc.Items.Count > 0) ddlKhoaHoc.SelectedIndex = 0;
             if (ddlGiangVien.Items.Count > 0) ddlGiangVien.SelectedIndex = 0;
             txtKhaiGiang.Text = DateTime.Now.AddDays(1).ToString("yyyy-MM-dd");
-            txtGioHoc.Text = "18:00 - 20:30";
+            if (ddlCaHoc.Items.FindByValue("Ca tối") != null) ddlCaHoc.SelectedValue = "Ca tối";
+            txtGioBatDau.Text = "18:00";
+            txtGioKetThuc.Text = "20:30";
             if (ddlPhongHoc.Items.Count > 0) ddlPhongHoc.SelectedIndex = 0;
         }
 
@@ -593,6 +658,12 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.LopHoc
                 return;
             }
 
+            if (!ValidateVaLayKhungGio(out string khungGioChuan, out string loiGio))
+            {
+                HienTB(loiGio, true);
+                return;
+            }
+
             if (KiemTraTrungPhongHoacGV("", ddlCaHoc.SelectedValue, ddlThuHoc.SelectedValue, ddlPhongHoc.SelectedValue, ddlGiangVien.SelectedValue))
                 return;
 
@@ -606,7 +677,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.LopHoc
                 new SqlParameter("@ngay", string.IsNullOrEmpty(txtKhaiGiang.Text) ? (object)DBNull.Value : txtKhaiGiang.Text)
             });
 
-            CapNhatLichHocChoLop(txtMaLop.Text.Trim());
+            CapNhatLichHocChoLop(txtMaLop.Text.Trim(), khungGioChuan);
             kncsdl.GhiNhatKy(MaNguoiDung, "Mở lớp học", $"Mở lớp {txtMaLop.Text.Trim()} - {txtTenLop.Text.Trim()}");
             HienTB("Mở lớp học phần và tạo Thời khóa biểu (kèm 1 tuần dự trữ) thành công!");
             LamMoiForm();
@@ -655,6 +726,12 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.LopHoc
                 }
             }
 
+            if (!ValidateVaLayKhungGio(out string khungGioChuan, out string loiGio))
+            {
+                HienTB(loiGio, true);
+                return;
+            }
+
             if (KiemTraTrungPhongHoacGV(maLop, ddlCaHoc.SelectedValue, ddlThuHoc.SelectedValue, ddlPhongHoc.SelectedValue, ddlGiangVien.SelectedValue))
                 return;
 
@@ -666,7 +743,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.LopHoc
                 new SqlParameter("@gv", string.IsNullOrEmpty(ddlGiangVien.SelectedValue) ? (object)DBNull.Value : ddlGiangVien.SelectedValue),
                 new SqlParameter("@ngay", string.IsNullOrEmpty(txtKhaiGiang.Text) ? (object)DBNull.Value : txtKhaiGiang.Text)
             });
-            CapNhatLichHocChoLop(maLop);
+            CapNhatLichHocChoLop(maLop, khungGioChuan);
             kncsdl.GhiNhatKy(MaNguoiDung, "Cập nhật lớp học", $"Cập nhật lớp {maLop} - {txtTenLop.Text.Trim()}");
             HienTB("Đã cập nhật thông tin lớp & đổi Thời khóa biểu thành công!");
             LamMoiForm();
@@ -724,7 +801,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.LopHoc
                             ddlThuHoc.Items.Add(new ListItem(thu, thu));
                         ddlThuHoc.SelectedValue = thu;
 
-                        txtGioHoc.Text = dtLH.Rows[0]["giohoc"].ToString();
+                        DoKhungGioVaoTimePicker(dtLH.Rows[0]["giohoc"].ToString());
 
                         string ph = dtLH.Rows[0]["phonghoc"].ToString();
                         if (ddlPhongHoc.Items.FindByValue(ph) == null)

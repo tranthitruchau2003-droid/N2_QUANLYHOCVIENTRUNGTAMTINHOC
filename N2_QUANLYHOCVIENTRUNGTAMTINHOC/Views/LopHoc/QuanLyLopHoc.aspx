@@ -74,9 +74,13 @@
                                 <asp:ListItem Text="Thứ 7, CN" Value="Thứ 7, CN" />
                             </asp:DropDownList>
                         </div>
-                        <div class="col-6">
+                       <div class="col-6">
                             <label class="small fw-bold">Khung giờ học</label>
-                            <asp:TextBox ID="txtGioHoc" runat="server" CssClass="form-control form-control-sm" autocomplete="new-password" Text="18:00 - 20:30" />
+                            <div class="input-group input-group-sm">
+                                <asp:TextBox ID="txtGioBatDau" runat="server" TextMode="Time" CssClass="form-control form-control-sm" Text="18:00" />
+                                <span class="input-group-text px-1">-</span>
+                                <asp:TextBox ID="txtGioKetThuc" runat="server" TextMode="Time" CssClass="form-control form-control-sm" Text="20:30" />
+                            </div>
                         </div>
                         <div class="col-6">
                             <label class="small fw-bold">Phòng học</label>
@@ -564,5 +568,23 @@
                 }
             }, 5000);
         });
+// @ts-nocheck
+(function () {
+    var ddlCa = document.getElementById('<%= ddlCaHoc.ClientID %>');
+    var txtBD = document.getElementById('<%= txtGioBatDau.ClientID %>');
+    var txtKT = document.getElementById('<%= txtGioKetThuc.ClientID %>');
+    if (!ddlCa || !txtBD || !txtKT) return;
+
+    ddlCa.addEventListener('change', function () {
+        var ca = (ddlCa.value || '').toLowerCase();
+        if (ca.indexOf('sáng') !== -1) {
+            txtBD.value = '08:00'; txtKT.value = '10:30';
+        } else if (ca.indexOf('chiều') !== -1) {
+            txtBD.value = '14:00'; txtKT.value = '16:30';
+        } else if (ca.indexOf('tối') !== -1) {
+            txtBD.value = '18:00'; txtKT.value = '20:30';
+        }
+    });
+})();
     </script>
 </asp:Content>

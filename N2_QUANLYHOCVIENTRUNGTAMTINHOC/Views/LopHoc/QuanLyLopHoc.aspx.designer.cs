@@ -105,13 +105,22 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.LopHoc
         protected global::System.Web.UI.WebControls.DropDownList ddlThuHoc;
 
         /// <summary>
-        /// txtGioHoc control.
+        /// txtGioBatDau control.
         /// </summary>
         /// <remarks>
         /// Auto-generated field.
         /// To modify move field declaration from designer file to code-behind file.
         /// </remarks>
-        protected global::System.Web.UI.WebControls.TextBox txtGioHoc;
+        protected global::System.Web.UI.WebControls.TextBox txtGioBatDau;
+
+        /// <summary>
+        /// txtGioKetThuc control.
+        /// </summary>
+        /// <remarks>
+        /// Auto-generated field.
+        /// To modify move field declaration from designer file to code-behind file.
+        /// </remarks>
+        protected global::System.Web.UI.WebControls.TextBox txtGioKetThuc;
 
         /// <summary>
         /// ddlPhongHoc control.

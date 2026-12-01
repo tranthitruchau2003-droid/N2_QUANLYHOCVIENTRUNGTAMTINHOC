@@ -349,6 +349,21 @@
                         </h6>
                     </div>
                     <div class="d-flex align-items-center gap-3">
+                        <div class="dropdown" id="divChuongKyThi" runat="server" visible="false">
+                            <button type="button" class="btn btn-sm btn-outline-warning position-relative text-dark border"
+                                id="btnChuongKyThi" data-bs-toggle="dropdown" aria-expanded="false" title="Thông báo lớp sắp đến kỳ thi">
+                                <i class="bi bi-bell-fill text-warning"></i>
+                                <asp:Label ID="lblSoThongBao" runat="server" Visible="false" Text="0"
+                                    CssClass="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" />
+                            </button>
+                            <ul class="dropdown-menu dropdown-menu-end shadow border-0 p-0" aria-labelledby="btnChuongKyThi"
+                                style="width: 360px; max-height: 400px; overflow-y: auto; z-index: 1080;">
+                                <li class="dropdown-header bg-light fw-bold text-primary py-2 border-bottom">
+                                    <i class="bi bi-alarm-fill text-danger me-1"></i>Thông báo Kỳ thi (≤ 14 ngày)
+                                </li>
+                                <asp:Literal ID="litDanhSachThongBao" runat="server" />
+                            </ul>
+                        </div>
                         <span class="badge bg-primary-subtle text-primary px-3 py-2">
                             <i class="bi bi-person-circle me-1"></i>
                             <asp:Literal ID="litNguoiDung" runat="server" />

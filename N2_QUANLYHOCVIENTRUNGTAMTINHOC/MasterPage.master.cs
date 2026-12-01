@@ -5,6 +5,9 @@ using System.Data;
 using System.Data.SqlClient;
 using System.Web;
 using System.Web.UI;
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Web.UI.WebControls;
 
 namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
@@ -52,7 +55,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
         {
             // Thiết lập hiển thị menu minh bạch và chính xác theo từng phân quyền
             bool isCapLaiMKMenu = (quyen == "Admin");
-            bool isDashboard = (quyen == "Admin"|| quyen == "NhanVien");
+            bool isDashboard = (quyen == "Admin" || quyen == "NhanVien");
             bool isHocVienMenu = (quyen == "Admin" || quyen == "NhanVien");
             bool isKhoaHocMenu = (quyen == "Admin" || quyen == "NhanVien");
             bool isGiangVienMenu = (quyen == "Admin" || quyen == "NhanVien");
@@ -64,7 +67,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
             bool isBaoCaoMenu = (quyen == "Admin" || quyen == "NhanVien");
             bool isCaiDatMenu = (quyen == "Admin");
 
-          
+
             if (liDashboard != null) liDashboard.Visible = isDashboard;
             if (liHocVien != null) liHocVien.Visible = isHocVienMenu;
             if (liKhoaHoc != null) liKhoaHoc.Visible = isKhoaHocMenu;
@@ -99,6 +102,8 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
                     Session.Remove("TB_ThanhCong");
                     ThongBaoPopup(msg, false);
                 }
+
+                TaiThongBaoChuongKyThi(quyen);
             }
 
             // Không đăng ký lại script mở modal trong postback AJAX (modal đang mở sẵn)
@@ -325,6 +330,137 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
             if (storedPassword.StartsWith("SHA256$", StringComparison.Ordinal))
                 return string.Equals(BamMatKhau(plainText), storedPassword, StringComparison.Ordinal);
             return string.Equals(plainText, storedPassword, StringComparison.Ordinal); // Tương thích tài khoản cũ
+        }
+
+        private DateTime TinhNgayKetThucLopMaster(DateTime ngayBatDau, string thoiGianHoc, string thuHoc)
+        {
+            int soBuoiTuan = string.IsNullOrWhiteSpace(thuHoc) ? 3 : Math.Max(1, thuHoc.Split(',').Length);
+            DateTime ngayKT = ngayBatDau.AddMonths(2);
+
+            if (!string.IsNullOrWhiteSpace(thoiGianHoc))
+            {
+                var mBuoi = Regex.Match(thoiGianHoc, @"(\d+)\s*buổi", RegexOptions.IgnoreCase);
+                var mThang = Regex.Match(thoiGianHoc, @"(\d+(?:[\.,]\d+)?)\s*tháng", RegexOptions.IgnoreCase);
+                var mTuan = Regex.Match(thoiGianHoc, @"(\d+(?:[\.,]\d+)?)\s*tuần", RegexOptions.IgnoreCase);
+
+                if (mBuoi.Success && int.TryParse(mBuoi.Groups[1].Value, out int buoi) && buoi > 0)
+                    ngayKT = ngayBatDau.AddDays((int)Math.Ceiling((double)buoi / soBuoiTuan) * 7);
+                else if (mThang.Success && decimal.TryParse(mThang.Groups[1].Value.Replace(",", "."), NumberStyles.Any, CultureInfo.InvariantCulture, out decimal thang) && thang > 0)
+                    ngayKT = ngayBatDau.AddMonths((int)Math.Floor(thang)).AddDays((int)Math.Round((thang - Math.Floor(thang)) * 30m));
+                else if (mTuan.Success && decimal.TryParse(mTuan.Groups[1].Value.Replace(",", "."), NumberStyles.Any, CultureInfo.InvariantCulture, out decimal tuan) && tuan > 0)
+                    ngayKT = ngayBatDau.AddDays((int)Math.Round(tuan * 7m));
+            }
+            return ngayKT;
+        }
+
+        private void TaiThongBaoChuongKyThi(string quyen)
+        {
+            if (divChuongKyThi == null) return;
+
+            bool laQuanTriHoacNV = (quyen == "Admin" || quyen == "NhanVien");
+            divChuongKyThi.Visible = laQuanTriHoacNV;
+            if (!laQuanTriHoacNV) return;
+
+            try
+            {
+                var sb = new StringBuilder();
+                int tongTB = 0;
+                string urlKyThi = ResolveUrl("~/Views/KyThi/QuanLyKyThi.aspx");
+
+                // 1. Lớp sắp kết thúc trong 14 ngày tới nhưng chưa tạo kỳ thi
+                string sqlLop = @"SELECT l.malop, l.tenlop, l.makhoahoc, kh.tenkhoahoc, kh.thoigianhoc, l.ngaykhaigiang,
+                                         ISNULL((SELECT TOP 1 lh.thu FROM LICHHOC lh WHERE lh.malop = l.malop), N'Thứ 2, 4, 6') AS thuhoc,
+                                         (SELECT COUNT(*) FROM DANGKY dk WHERE dk.malop = l.malop) AS siso
+                                  FROM LOPHOC l
+                                  JOIN KHOAHOC kh ON l.makhoahoc = kh.makhoahoc
+                                  WHERE ISNULL(l.dahuy, 0) = 0 AND l.ngaykhaigiang IS NOT NULL";
+                DataTable dtLop = kncsdl.DocDuLieu(sqlLop);
+
+                foreach (DataRow r in dtLop.Rows)
+                {
+                    if (Convert.ToInt32(r["siso"]) == 0) continue;
+                    DateTime ngayKG = Convert.ToDateTime(r["ngaykhaigiang"]).Date;
+                    DateTime ngayKT = TinhNgayKetThucLopMaster(ngayKG, r["thoigianhoc"]?.ToString() ?? "", r["thuhoc"]?.ToString() ?? "");
+                    int conLai = (ngayKT - DateTime.Today).Days;
+
+                    if (conLai <= 14 && conLai >= -7)
+                    {
+                        int daCo = Convert.ToInt32(kncsdl.LayGiaTriDon(
+                            "SELECT COUNT(*) FROM KYTHI WHERE makhoahoc=@kh AND ngaythi >= @kg",
+                            new[] { new SqlParameter("@kh", r["makhoahoc"].ToString()), new SqlParameter("@kg", ngayKG) }));
+                        if (daCo == 0)
+                        {
+                            tongTB++;
+                            string hanText = conLai > 0 ? $"Còn {conLai} ngày" : (conLai == 0 ? "Kết thúc hôm nay" : "Đã kết thúc");
+                            sb.AppendFormat(@"
+                                <li>
+                                    <a class='dropdown-item py-2 border-bottom text-wrap' href='{0}'>
+                                        <div class='d-flex justify-content-between align-items-center mb-1'>
+                                            <span class='badge bg-danger'>Chưa tạo kỳ thi</span>
+                                            <small class='text-danger fw-semibold'>{1}</small>
+                                        </div>
+                                        <div class='fw-semibold small'>{2} ({3})</div>
+                                        <small class='text-muted'>Khóa: {4} | KT: {5:dd/MM/yyyy}</small>
+                                    </a>
+                                </li>",
+                                urlKyThi, hanText,
+                                HttpUtility.HtmlEncode(r["tenlop"].ToString()),
+                                HttpUtility.HtmlEncode(r["malop"].ToString()),
+                                HttpUtility.HtmlEncode(r["tenkhoahoc"].ToString()),
+                                ngayKT);
+                        }
+                    }
+                }
+
+                // 2. Kỳ thi đã tạo sắp diễn ra trong 7 ngày tới
+                string sqlKT = @"SELECT kt.makythi, kh.tenkhoahoc, kt.ngaythi
+                                 FROM KYTHI kt
+                                 JOIN KHOAHOC kh ON kt.makhoahoc = kh.makhoahoc
+                                 WHERE kt.ngaythi >= CAST(GETDATE() AS DATE)
+                                   AND kt.ngaythi <= DATEADD(DAY, 7, CAST(GETDATE() AS DATE))
+                                 ORDER BY kt.ngaythi ASC";
+                DataTable dtKT = kncsdl.DocDuLieu(sqlKT);
+
+                foreach (DataRow r in dtKT.Rows)
+                {
+                    tongTB++;
+                    DateTime ngayThi = Convert.ToDateTime(r["ngaythi"]).Date;
+                    int conLai = (ngayThi - DateTime.Today).Days;
+                    string hanText = conLai == 0 ? "Thi hôm nay" : $"Còn {conLai} ngày";
+                    sb.AppendFormat(@"
+                        <li>
+                            <a class='dropdown-item py-2 border-bottom text-wrap' href='{0}'>
+                                <div class='d-flex justify-content-between align-items-center mb-1'>
+                                    <span class='badge bg-warning text-dark'>Sắp diễn ra thi</span>
+                                    <small class='text-primary fw-semibold'>{1}</small>
+                                </div>
+                                <div class='fw-semibold small'>{2} - {3}</div>
+                                <small class='text-muted'>Ngày thi: {4:dd/MM/yyyy}</small>
+                            </a>
+                        </li>",
+                        urlKyThi, hanText,
+                        HttpUtility.HtmlEncode(r["makythi"].ToString()),
+                        HttpUtility.HtmlEncode(r["tenkhoahoc"].ToString()),
+                        ngayThi);
+                }
+
+                if (tongTB == 0)
+                {
+                    lblSoThongBao.Visible = false;
+                    litDanhSachThongBao.Text = "<li class='dropdown-item text-muted small text-center py-3'>Không có lớp nào sắp đến kỳ thi.</li>";
+                }
+                else
+                {
+                    lblSoThongBao.Text = tongTB > 99 ? "99+" : tongTB.ToString();
+                    lblSoThongBao.Visible = true;
+                    litDanhSachThongBao.Text = sb.ToString();
+                }
+            }
+            catch
+            {
+                lblSoThongBao.Visible = false;
+                litDanhSachThongBao.Text = "<li class='dropdown-item text-danger small text-center py-2'>Không tải được thông báo.</li>";
+            }
         }
     }
 }
