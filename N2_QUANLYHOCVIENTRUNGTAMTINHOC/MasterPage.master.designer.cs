@@ -159,33 +159,6 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
         protected global::System.Web.UI.WebControls.Literal litTenTrungTam;
 
         /// <summary>
-        /// divChuongKyThi control.
-        /// </summary>
-        /// <remarks>
-        /// Auto-generated field.
-        /// To modify move field declaration from designer file to code-behind file.
-        /// </remarks>
-        protected global::System.Web.UI.HtmlControls.HtmlGenericControl divChuongKyThi;
-
-        /// <summary>
-        /// lblSoThongBao control.
-        /// </summary>
-        /// <remarks>
-        /// Auto-generated field.
-        /// To modify move field declaration from designer file to code-behind file.
-        /// </remarks>
-        protected global::System.Web.UI.WebControls.Label lblSoThongBao;
-
-        /// <summary>
-        /// litDanhSachThongBao control.
-        /// </summary>
-        /// <remarks>
-        /// Auto-generated field.
-        /// To modify move field declaration from designer file to code-behind file.
-        /// </remarks>
-        protected global::System.Web.UI.WebControls.Literal litDanhSachThongBao;
-
-        /// <summary>
         /// litNguoiDung control.
         /// </summary>
         /// <remarks>
@@ -274,5 +247,20 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
         /// To modify move field declaration from designer file to code-behind file.
         /// </remarks>
         protected global::System.Web.UI.WebControls.Button btnLuuMatKhau;
+
+        /// <summary>
+        /// divChuongKyThi control.
+        /// </summary>
+        protected global::System.Web.UI.HtmlControls.HtmlGenericControl divChuongKyThi;
+
+        /// <summary>
+        /// lblSoThongBao control.
+        /// </summary>
+        protected global::System.Web.UI.WebControls.Label lblSoThongBao;
+
+        /// <summary>
+        /// litDanhSachThongBao control.
+        /// </summary>
+        protected global::System.Web.UI.WebControls.Literal litDanhSachThongBao;
     }
 }

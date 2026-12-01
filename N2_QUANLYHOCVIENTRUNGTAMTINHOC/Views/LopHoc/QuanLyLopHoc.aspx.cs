@@ -241,20 +241,33 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.LopHoc
             return 24;
         }
 
-        private bool KiemTraTrungPhongHoacGV(string maLopBoQua, string caHoc, string thuHoc, string phongHoc, string maGV)
+        private bool ThuTachKhungGio(string khungGio, out TimeSpan bd, out TimeSpan kt)
         {
-            string sql = @"SELECT l.malop, l.tenlop, lh.phonghoc, lh.thu, l.magiangvien
+            bd = TimeSpan.Zero;
+            kt = TimeSpan.Zero;
+            if (string.IsNullOrWhiteSpace(khungGio)) return false;
+
+            string[] parts = khungGio.Split('-');
+            return parts.Length == 2
+                && TimeSpan.TryParse(parts[0].Trim(), out bd)
+                && TimeSpan.TryParse(parts[1].Trim(), out kt)
+                && kt > bd;
+        }
+
+        private bool KiemTraTrungPhongHoacGV(string maLopBoQua, string caHoc, string thuHoc, string khungGioMoi, string phongHoc, string maGV)
+        {
+            string sql = @"SELECT l.malop, l.tenlop, lh.cahoc, lh.giohoc, lh.phonghoc, lh.thu, l.magiangvien
                            FROM LICHHOC lh
                            JOIN LOPHOC l ON lh.malop = l.malop
                            WHERE ISNULL(l.dahuy, 0) = 0
-                             AND (@boqua = '' OR l.malop <> @boqua)
-                             AND lh.cahoc = @ca";
+                             AND (@boqua = '' OR l.malop <> @boqua)";
             DataTable dt = kncsdl.DocDuLieu(sql, new[] {
-                new SqlParameter("@boqua", maLopBoQua ?? ""),
-                new SqlParameter("@ca", caHoc)
+                new SqlParameter("@boqua", maLopBoQua ?? "")
             });
 
+            bool coGioMoi = ThuTachKhungGio(khungGioMoi, out TimeSpan bdMoi, out TimeSpan ktMoi);
             string[] dsThuMoi = { "2", "3", "4", "5", "6", "7", "CN" };
+
             foreach (DataRow r in dt.Rows)
             {
                 string thuCu = r["thu"].ToString().ToUpper();
@@ -269,15 +282,29 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.LopHoc
                 }
                 if (!trungThu) continue;
 
+                string gioCu = r["giohoc"]?.ToString() ?? "";
+                string caCu = r["cahoc"]?.ToString() ?? "";
+                bool trungGio;
+                if (coGioMoi && ThuTachKhungGio(gioCu, out TimeSpan bdCu, out TimeSpan ktCu))
+                {
+                    // Kiểm tra giao nhau khoảng thời gian: BatDauA < KetThucB && KetThucA > BatDauB
+                    trungGio = (bdMoi < ktCu) && (ktMoi > bdCu);
+                }
+                else
+                {
+                    trungGio = string.Equals(caCu.Trim(), (caHoc ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
+                }
+                if (!trungGio) continue;
+
                 if (string.Equals(r["phonghoc"].ToString().Trim(), phongHoc.Trim(), StringComparison.OrdinalIgnoreCase))
                 {
-                    HienTB($"Trùng phòng học! {phongHoc} đã được xếp cho lớp '{r["tenlop"]}' ({r["malop"]}) vào {caHoc} - {thuHoc}.", true);
+                    HienTB($"Trùng phòng học! {phongHoc} đã được xếp cho lớp '{r["tenlop"]}' ({r["malop"]}) vào {caCu} ({gioCu}) - {r["thu"]}.", true);
                     return true;
                 }
 
                 if (!string.IsNullOrEmpty(maGV) && string.Equals(r["magiangvien"]?.ToString().Trim(), maGV.Trim(), StringComparison.OrdinalIgnoreCase))
                 {
-                    HienTB($"Trùng lịch Giảng viên! Giảng viên này đã dạy lớp '{r["tenlop"]}' ({r["malop"]}) vào {caHoc} - {thuHoc}.", true);
+                    HienTB($"Trùng lịch Giảng viên! Giảng viên này đã dạy lớp '{r["tenlop"]}' ({r["malop"]}) vào {caCu} ({gioCu}) - {r["thu"]}.", true);
                     return true;
                 }
             }
@@ -497,6 +524,12 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.LopHoc
                 ngayBuParam = ngayBu;
             }
 
+            if (!ValidateKhungGioTheoCa(ddlCaHocBu.SelectedValue, txtGioBatDauBu.Text, txtGioKetThucBu.Text, out string khungGioBuChuan, out string loiGioBu))
+            {
+                HienTB(loiGioBu, true);
+                return;
+            }
+
             string lyDo = string.IsNullOrWhiteSpace(txtLyDoNghi.Text) ? "Giảng viên bận đột xuất" : txtLyDoNghi.Text.Trim();
 
             kncsdl.ThucThiLenh("DELETE FROM LICH_NGHI_BU WHERE malop=@l AND ngaynghi=@nn",
@@ -509,7 +542,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.LopHoc
                 new SqlParameter("@nn", ngayNghi),
                 new SqlParameter("@nb", ngayBuParam),
                 new SqlParameter("@ca", ddlCaHocBu.SelectedValue),
-                new SqlParameter("@gio", txtGioHocBu.Text.Trim()),
+                new SqlParameter("@gio", khungGioBuChuan),
                 new SqlParameter("@ph", ddlPhongHocBu.SelectedValue),
                 new SqlParameter("@ld", lyDo),
                 new SqlParameter("@user", MaNguoiDung)
@@ -537,11 +570,16 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.LopHoc
 
         private bool ValidateVaLayKhungGio(out string khungGioChuan, out string loi)
         {
+            return ValidateKhungGioTheoCa(ddlCaHoc.SelectedValue, txtGioBatDau.Text, txtGioKetThuc.Text, out khungGioChuan, out loi);
+        }
+
+        private bool ValidateKhungGioTheoCa(string caHocRaw, string gioBDText, string gioKTText, out string khungGioChuan, out string loi)
+        {
             khungGioChuan = "";
             loi = "";
 
-            if (!TimeSpan.TryParse(txtGioBatDau.Text.Trim(), out TimeSpan gioBD) ||
-                !TimeSpan.TryParse(txtGioKetThuc.Text.Trim(), out TimeSpan gioKT))
+            if (!TimeSpan.TryParse((gioBDText ?? "").Trim(), out TimeSpan gioBD) ||
+                !TimeSpan.TryParse((gioKTText ?? "").Trim(), out TimeSpan gioKT))
             {
                 loi = "Vui lòng chọn đầy đủ giờ bắt đầu và giờ kết thúc hợp lệ!";
                 return false;
@@ -560,7 +598,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.LopHoc
                 return false;
             }
 
-            string caHoc = (ddlCaHoc.SelectedValue ?? "").ToLower();
+            string caHoc = (caHocRaw ?? "").ToLower();
             if (caHoc.Contains("sáng") && gioBD.Hours >= 12)
             {
                 loi = "Ca sáng phải bắt đầu trước 12:00!";
@@ -664,7 +702,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.LopHoc
                 return;
             }
 
-            if (KiemTraTrungPhongHoacGV("", ddlCaHoc.SelectedValue, ddlThuHoc.SelectedValue, ddlPhongHoc.SelectedValue, ddlGiangVien.SelectedValue))
+            if (KiemTraTrungPhongHoacGV("", ddlCaHoc.SelectedValue, ddlThuHoc.SelectedValue, khungGioChuan, ddlPhongHoc.SelectedValue, ddlGiangVien.SelectedValue))
                 return;
 
             SinhMaLopMoi();
@@ -732,7 +770,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.LopHoc
                 return;
             }
 
-            if (KiemTraTrungPhongHoacGV(maLop, ddlCaHoc.SelectedValue, ddlThuHoc.SelectedValue, ddlPhongHoc.SelectedValue, ddlGiangVien.SelectedValue))
+            if (KiemTraTrungPhongHoacGV(maLop, ddlCaHoc.SelectedValue, ddlThuHoc.SelectedValue, khungGioChuan, ddlPhongHoc.SelectedValue, ddlGiangVien.SelectedValue))
                 return;
 
             string sql = "UPDATE LOPHOC SET tenlop=@ten, makhoahoc=@kh, magiangvien=@gv, ngaykhaigiang=@ngay WHERE malop=@ma";
@@ -1175,8 +1213,14 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.LopHoc
             string maLop = hfMaLopDoiLich.Value;
             if (string.IsNullOrEmpty(maLop)) return;
 
+            if (!ValidateKhungGioTheoCa(ddlCaHocTKB.SelectedValue, txtGioBatDauTKB.Text, txtGioKetThucTKB.Text, out string khungGioTKBChuan, out string loiGioTKB))
+            {
+                HienTB(loiGioTKB, true);
+                return;
+            }
+
             string maGV = kncsdl.LayGiaTriDon("SELECT magiangvien FROM LOPHOC WHERE malop=@l", new[] { new SqlParameter("@l", maLop) })?.ToString() ?? "";
-            if (KiemTraTrungPhongHoacGV(maLop, ddlCaHocTKB.SelectedValue, ddlThuHocTKB.SelectedValue, ddlPhongHocTKB.SelectedValue, maGV))
+            if (KiemTraTrungPhongHoacGV(maLop, ddlCaHocTKB.SelectedValue, ddlThuHocTKB.SelectedValue, khungGioTKBChuan, ddlPhongHocTKB.SelectedValue, maGV))
                 return;
 
             kncsdl.ThucThiLenh("DELETE FROM LICHHOC WHERE malop=@l", new[] { new SqlParameter("@l", maLop) });
@@ -1191,7 +1235,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.LopHoc
                 new SqlParameter("@ca", ddlCaHocTKB.SelectedValue),
                 new SqlParameter("@ph", ddlPhongHocTKB.SelectedValue),
                 new SqlParameter("@thu", ddlThuHocTKB.SelectedValue),
-                new SqlParameter("@gio", txtGioHocTKB.Text.Trim()),
+                new SqlParameter("@gio", khungGioTKBChuan),
                 new SqlParameter("@lop", maLop)
             });
 

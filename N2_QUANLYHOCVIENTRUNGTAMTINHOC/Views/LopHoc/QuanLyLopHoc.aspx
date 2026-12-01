@@ -17,6 +17,7 @@
         .table-lophoc th, .table-lophoc td { vertical-align: middle !important; padding: 0.35rem 0.3rem !important; }
         .tkb-cell-item { transition: transform 0.15s ease, box-shadow 0.15s ease; }
         .tkb-cell-item:hover { transform: translateY(-1px); box-shadow: 0 2px 6px rgba(0,0,0,0.12); }
+        .time-input-clear { font-variant-numeric: tabular-nums; padding-left: 0.5rem !important; padding-right: 0.4rem !important; min-width: 118px; }
     </style>
 </asp:Content>
 
@@ -74,15 +75,15 @@
                                 <asp:ListItem Text="Thứ 7, CN" Value="Thứ 7, CN" />
                             </asp:DropDownList>
                         </div>
-                       <div class="col-6">
-                            <label class="small fw-bold">Khung giờ học</label>
+                        <div class="col-12">
+                            <label class="small fw-bold">Khung giờ học (Bắt đầu - Kết thúc)</label>
                             <div class="input-group input-group-sm">
-                                <asp:TextBox ID="txtGioBatDau" runat="server" TextMode="Time" CssClass="form-control form-control-sm" Text="18:00" />
-                                <span class="input-group-text px-1">-</span>
-                                <asp:TextBox ID="txtGioKetThuc" runat="server" TextMode="Time" CssClass="form-control form-control-sm" Text="20:30" />
+                                <asp:TextBox ID="txtGioBatDau" runat="server" TextMode="Time" CssClass="form-control form-control-sm time-input-clear" Text="18:00" />
+                                <span class="input-group-text px-2 fw-bold">đến</span>
+                                <asp:TextBox ID="txtGioKetThuc" runat="server" TextMode="Time" CssClass="form-control form-control-sm time-input-clear" Text="20:30" />
                             </div>
                         </div>
-                        <div class="col-6">
+                        <div class="col-12">
                             <label class="small fw-bold">Phòng học</label>
                             <asp:DropDownList ID="ddlPhongHoc" runat="server" CssClass="form-select form-select-sm">
                                 <asp:ListItem Text="Phòng Lab 01" Value="Phòng Lab 01" />
@@ -270,7 +271,11 @@
                                 </div>
                                 <div class="col-12">
                                     <label class="small fw-bold">Khung giờ dạy bù</label>
-                                    <asp:TextBox ID="txtGioHocBu" runat="server" ClientIDMode="Static" CssClass="form-control form-control-sm" Text="18:00 - 20:30" />
+                                    <div class="input-group input-group-sm">
+                                        <asp:TextBox ID="txtGioBatDauBu" runat="server" ClientIDMode="Static" TextMode="Time" CssClass="form-control form-control-sm time-input-clear" Text="18:00" />
+                                        <span class="input-group-text px-2 fw-bold">đến</span>
+                                        <asp:TextBox ID="txtGioKetThucBu" runat="server" ClientIDMode="Static" TextMode="Time" CssClass="form-control form-control-sm time-input-clear" Text="20:30" />
+                                    </div>
                                 </div>
                             </div>
                             <div class="mt-3 pt-2 border-top d-flex justify-content-between">
@@ -302,11 +307,15 @@
                                         <asp:ListItem Text="Thứ 7, CN" Value="Thứ 7, CN" />
                                     </asp:DropDownList>
                                 </div>
-                                <div class="col-6">
+                                <div class="col-md-7">
                                     <label class="small fw-bold">Khung giờ học</label>
-                                    <asp:TextBox ID="txtGioHocTKB" runat="server" ClientIDMode="Static" CssClass="form-control form-control-sm" autocomplete="off" />
+                                    <div class="input-group input-group-sm">
+                                        <asp:TextBox ID="txtGioBatDauTKB" runat="server" ClientIDMode="Static" TextMode="Time" CssClass="form-control form-control-sm time-input-clear" Text="18:00" />
+                                        <span class="input-group-text px-2 fw-bold">đến</span>
+                                        <asp:TextBox ID="txtGioKetThucTKB" runat="server" ClientIDMode="Static" TextMode="Time" CssClass="form-control form-control-sm time-input-clear" Text="20:30" />
+                                    </div>
                                 </div>
-                                <div class="col-6">
+                                <div class="col-md-5">
                                     <label class="small fw-bold">Phòng học</label>
                                     <asp:DropDownList ID="ddlPhongHocTKB" runat="server" ClientIDMode="Static" CssClass="form-select form-select-sm">
                                         <asp:ListItem Text="Phòng Lab 01" Value="Phòng Lab 01" />
@@ -435,18 +444,22 @@
             document.getElementById('hfNgayChonTrenTKB').value = ngayCuThe || '';
             document.getElementById('lblTenLopDoiLich').innerText = tenLop;
 
+            var gioParts = tachKhungGio(gioHoc);
+
             // Tab 1: Báo nghỉ đột xuất & Dạy bù tuần dự trữ
             document.getElementById('txtNgayNghiDotXuat').value = ngayCuThe || '';
             document.getElementById('txtNgayDayBu').value = ngayBuGoiY || '';
             document.getElementById('ddlCaHocBu').value = caHoc;
             document.getElementById('ddlPhongHocBu').value = phongHoc;
-            document.getElementById('txtGioHocBu').value = gioHoc;
+            document.getElementById('txtGioBatDauBu').value = gioParts.bd;
+            document.getElementById('txtGioKetThucBu').value = gioParts.kt;
             document.getElementById('lblTuanDuTruGoiY').innerText = tuanDuTruInfo || 'Cuối khóa học (+7 ngày dự trữ)';
 
             // Tab 2: Đổi lịch cố định
             document.getElementById('ddlCaHocTKB').value = caHoc;
             document.getElementById('ddlThuHocTKB').value = thuHoc;
-            document.getElementById('txtGioHocTKB').value = gioHoc;
+            document.getElementById('txtGioBatDauTKB').value = gioParts.bd;
+            document.getElementById('txtGioKetThucTKB').value = gioParts.kt;
             document.getElementById('ddlPhongHocTKB').value = phongHoc;
 
             var el = document.getElementById('modalDoiLichTKB');
@@ -554,8 +567,49 @@
             }
         });
 
+        function tachKhungGio(gioStr) {
+            var kq = { bd: '18:00', kt: '20:30' };
+            if (!gioStr) return kq;
+            var parts = gioStr.split('-');
+            if (parts.length === 2) {
+                var b = parts[0].trim();
+                var k = parts[1].trim();
+                if (/^\d{1,2}:\d{2}$/.test(b)) kq.bd = b.length === 4 ? '0' + b : b;
+                if (/^\d{1,2}:\d{2}$/.test(k)) kq.kt = k.length === 4 ? '0' + k : k;
+            }
+            return kq;
+        }
+
+        function ganTuDongGioChoCap(ddlId, bdId, ktId) {
+            var ddlCa = document.getElementById(ddlId);
+            var txtBD = document.getElementById(bdId);
+            var txtKT = document.getElementById(ktId);
+            if (!ddlCa || !txtBD || !txtKT) return;
+
+            ddlCa.addEventListener('change', function () {
+                var ca = (ddlCa.value || '').toLowerCase();
+                if (ca.indexOf('sáng') !== -1) {
+                    txtBD.value = '08:00';
+                    txtKT.value = '10:30';
+                } else if (ca.indexOf('chiều') !== -1) {
+                    txtBD.value = '14:00';
+                    txtKT.value = '16:30';
+                } else if (ca.indexOf('tối') !== -1) {
+                    txtBD.value = '18:00';
+                    txtKT.value = '20:30';
+                }
+            });
+        }
+
+        function thietLapTuDongGioTheoCa() {
+            ganTuDongGioChoCap('<%= ddlCaHoc.ClientID %>', '<%= txtGioBatDau.ClientID %>', '<%= txtGioKetThuc.ClientID %>');
+            ganTuDongGioChoCap('ddlCaHocBu', 'txtGioBatDauBu', 'txtGioKetThucBu');
+            ganTuDongGioChoCap('ddlCaHocTKB', 'txtGioBatDauTKB', 'txtGioKetThucTKB');
+        }
+
         window.addEventListener('DOMContentLoaded', function () {
             thietLapGoiYLop();
+            thietLapTuDongGioTheoCa();
 
             setTimeout(function () {
                 var tb = document.getElementById('pnlTB');
@@ -568,23 +622,5 @@
                 }
             }, 5000);
         });
-// @ts-nocheck
-(function () {
-    var ddlCa = document.getElementById('<%= ddlCaHoc.ClientID %>');
-    var txtBD = document.getElementById('<%= txtGioBatDau.ClientID %>');
-    var txtKT = document.getElementById('<%= txtGioKetThuc.ClientID %>');
-    if (!ddlCa || !txtBD || !txtKT) return;
-
-    ddlCa.addEventListener('change', function () {
-        var ca = (ddlCa.value || '').toLowerCase();
-        if (ca.indexOf('sáng') !== -1) {
-            txtBD.value = '08:00'; txtKT.value = '10:30';
-        } else if (ca.indexOf('chiều') !== -1) {
-            txtBD.value = '14:00'; txtKT.value = '16:30';
-        } else if (ca.indexOf('tối') !== -1) {
-            txtBD.value = '18:00'; txtKT.value = '20:30';
-        }
-    });
-})();
     </script>
 </asp:Content>

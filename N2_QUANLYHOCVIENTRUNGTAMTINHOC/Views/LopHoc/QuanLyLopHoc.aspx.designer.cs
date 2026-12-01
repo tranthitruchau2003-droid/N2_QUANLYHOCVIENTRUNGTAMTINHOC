@@ -357,13 +357,14 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.LopHoc
         protected global::System.Web.UI.WebControls.DropDownList ddlPhongHocBu;
 
         /// <summary>
-        /// txtGioHocBu control.
+        /// txtGioBatDauBu control.
         /// </summary>
-        /// <remarks>
-        /// Auto-generated field.
-        /// To modify move field declaration from designer file to code-behind file.
-        /// </remarks>
-        protected global::System.Web.UI.WebControls.TextBox txtGioHocBu;
+        protected global::System.Web.UI.WebControls.TextBox txtGioBatDauBu;
+
+        /// <summary>
+        /// txtGioKetThucBu control.
+        /// </summary>
+        protected global::System.Web.UI.WebControls.TextBox txtGioKetThucBu;
 
         /// <summary>
         /// btnHuyNghiBuNgayNay control.
@@ -402,13 +403,14 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.LopHoc
         protected global::System.Web.UI.WebControls.DropDownList ddlThuHocTKB;
 
         /// <summary>
-        /// txtGioHocTKB control.
+        /// txtGioBatDauTKB control.
         /// </summary>
-        /// <remarks>
-        /// Auto-generated field.
-        /// To modify move field declaration from designer file to code-behind file.
-        /// </remarks>
-        protected global::System.Web.UI.WebControls.TextBox txtGioHocTKB;
+        protected global::System.Web.UI.WebControls.TextBox txtGioBatDauTKB;
+
+        /// <summary>
+        /// txtGioKetThucTKB control.
+        /// </summary>
+        protected global::System.Web.UI.WebControls.TextBox txtGioKetThucTKB;
 
         /// <summary>
         /// ddlPhongHocTKB control.
