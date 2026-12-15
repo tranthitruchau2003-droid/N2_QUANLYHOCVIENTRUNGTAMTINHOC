@@ -50,15 +50,16 @@
             pointer-events: none;
         }
 
+        /* Không đặt z-index trên #form1 để #modalDangKy không bị kẹt dưới lớp nền mờ Bootstrap */
         #form1 {
-            position: relative;
-            z-index: 2;
             width: 100%;
             display: flex;
             justify-content: center;
         }
 
         .login-card {
+            position: relative;
+            z-index: 2;
             width: 100%;
             max-width: 410px;
             background: rgba(255, 255, 255, 0.88);
@@ -139,9 +140,43 @@
             transition: all 0.2s ease;
         }
 
+        .clean-input-group .form-control.has-eye-btn {
+            border-right: none;
+            border-radius: 0;
+        }
+
+        .clean-input-group .btn-eye-toggle {
+            background: #FFFFFF;
+            border: 1px solid var(--border-soft);
+            border-left: none;
+            color: #64748B;
+            border-radius: 0 12px 12px 0;
+            padding: 0 14px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: color 0.2s ease, background-color 0.2s ease;
+        }
+
+        .clean-input-group .btn-eye-toggle:hover {
+            color: var(--indigo-1);
+            background: #F8FAFC;
+        }
+
         .clean-input-group .form-control:focus {
             border-color: var(--indigo-1);
+            box-shadow: none;
+        }
+
+        .clean-input-group:focus-within {
+            border-radius: 12px;
             box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.14);
+        }
+
+        .clean-input-group:focus-within .input-group-text,
+        .clean-input-group:focus-within .form-control,
+        .clean-input-group:focus-within .btn-eye-toggle {
+            border-color: var(--indigo-1);
         }
 
         .btn-login-primary {
@@ -184,6 +219,10 @@
         .divider-line {
             border-color: #E2E8F0;
             margin: 18px 0;
+        }
+
+        #modalDangKy {
+            z-index: 1055;
         }
 
         #modalDangKy .modal-content {
@@ -246,7 +285,10 @@
                     <label class="field-label">Mật khẩu</label>
                     <div class="input-group clean-input-group">
                         <span class="input-group-text"><i class="bi bi-lock"></i></span>
-                        <asp:TextBox ID="txtMatKhau" runat="server" CssClass="form-control" TextMode="Password" placeholder="Nhập mật khẩu..." />
+                        <asp:TextBox ID="txtMatKhau" runat="server" CssClass="form-control has-eye-btn" TextMode="Password" placeholder="Nhập mật khẩu..." />
+                        <button type="button" class="btn btn-eye-toggle" tabindex="-1" onclick="toggleHienMatKhauLogin('<%= txtMatKhau.ClientID %>', this)" title="Hiện/Ẩn mật khẩu">
+                            <i class="bi bi-eye"></i>
+                        </button>
                     </div>
                 </div>
 

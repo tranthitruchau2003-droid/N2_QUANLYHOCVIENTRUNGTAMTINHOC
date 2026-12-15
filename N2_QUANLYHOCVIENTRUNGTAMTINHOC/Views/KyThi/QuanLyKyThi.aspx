@@ -314,11 +314,17 @@
     <script>
         // @ts-nocheck
         function showModalNhapHangLoat() {
-            window.addEventListener('load', function () {
+            var check = function () {
                 var el = document.getElementById('modalNhapHangLoat');
-                if (el && window.bootstrap) new window.bootstrap.Modal(el).show();
-            });
+                if (el && window.bootstrap) {
+                    window.bootstrap.Modal.getOrCreateInstance(el).show();
+                } else {
+                    setTimeout(check, 50);
+                }
+            };
+            check();
         }
+
 
         function hienThiModalXoaKT(maKT) {
             document.getElementById('hfMaKTXoa').value = maKT;

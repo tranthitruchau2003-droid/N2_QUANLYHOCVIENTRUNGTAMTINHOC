@@ -462,5 +462,33 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
                 litDanhSachThongBao.Text = "<li class='dropdown-item text-danger small text-center py-2'>Không tải được thông báo.</li>";
             }
         }
+
+        protected void Page_PreRender(object sender, EventArgs e)
+        {
+            ScriptManager sm = ScriptManager.GetCurrent(this.Page);
+            if (sm != null && MainContent != null)
+            {
+                DangKyNutFullPostBack(MainContent, sm);
+            }
+        }
+
+        private void DangKyNutFullPostBack(Control parent, ScriptManager sm)
+        {
+            foreach (Control c in parent.Controls)
+            {
+                if (!string.IsNullOrEmpty(c.ID) &&
+                    (c.ID.StartsWith("btnXuat", StringComparison.OrdinalIgnoreCase) ||
+                     c.ID.Equals("btnXacNhanCK", StringComparison.OrdinalIgnoreCase) ||
+                     c.ID.Equals("btnXacNhanHoanTienAdmin", StringComparison.OrdinalIgnoreCase)))
+                {
+                    sm.RegisterPostBackControl(c);
+                }
+                if (c.HasControls())
+                {
+                    DangKyNutFullPostBack(c, sm);
+                }
+            }
+        }
+
     }
 }
