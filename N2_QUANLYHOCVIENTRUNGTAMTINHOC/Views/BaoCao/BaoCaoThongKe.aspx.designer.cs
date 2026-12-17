@@ -51,13 +51,22 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.BaoCao
         protected global::System.Web.UI.WebControls.Literal litTongNo;
 
         /// <summary>
+        /// btnXuatThongKeSoLopHV control.
+        /// </summary>
+        /// <remarks>
+        /// Auto-generated field.
+        /// To modify move field declaration from designer file to code-behind file.
+        /// </remarks>
+        protected global::System.Web.UI.WebControls.Button btnXuatThongKeSoLopHV;
+
+        /// <summary>
         /// btnXuatDSHocVien control.
         /// </summary>
         /// <remarks>
         /// Auto-generated field.
         /// To modify move field declaration from designer file to code-behind file.
         /// </remarks>
-        protected global::System.Web.UI.WebControls.LinkButton btnXuatDSHocVien;
+        protected global::System.Web.UI.WebControls.Button btnXuatDSHocVien;
 
         /// <summary>
         /// ddlLocKhoaHoc control.
@@ -76,6 +85,15 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.BaoCao
         /// To modify move field declaration from designer file to code-behind file.
         /// </remarks>
         protected global::System.Web.UI.WebControls.DropDownList ddlLocLopHoc;
+
+        /// <summary>
+        /// ddlLocThangNamHV control.
+        /// </summary>
+        /// <remarks>
+        /// Auto-generated field.
+        /// To modify move field declaration from designer file to code-behind file.
+        /// </remarks>
+        protected global::System.Web.UI.WebControls.DropDownList ddlLocThangNamHV;
 
         /// <summary>
         /// ddlLocTrangThaiHP control.
@@ -156,7 +174,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.BaoCao
         /// Auto-generated field.
         /// To modify move field declaration from designer file to code-behind file.
         /// </remarks>
-        protected global::System.Web.UI.WebControls.LinkButton btnXuatExcel;
+        protected global::System.Web.UI.WebControls.Button btnXuatExcel;
 
         /// <summary>
         /// gvThongKeKH control.

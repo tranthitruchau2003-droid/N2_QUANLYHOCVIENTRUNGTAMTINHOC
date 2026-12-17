@@ -100,7 +100,19 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.GiangVien
         {
             string kw = TuKhoaHienTai;
             string kwParam = string.IsNullOrEmpty(kw) ? "" : "%" + ThoatKyTuLike(kw) + "%";
-            string sql = @"SELECT gv.*, (SELECT COUNT(*) FROM LOPHOC l WHERE l.magiangvien = gv.magiangvien) AS SoLop 
+            string sql = @"SELECT gv.*,
+                                  (SELECT COUNT(*) FROM LOPHOC l WHERE l.magiangvien = gv.magiangvien AND ISNULL(l.dahuy, 0) = 0) AS SoLop,
+                                  ISNULL(STUFF((
+                                      SELECT '<br/>' + N'• <b>' + l.malop + N' - ' + l.tenlop + N'</b> (' + kh.tenkhoahoc
+                                             + ISNULL(N', KG: ' + FORMAT(l.ngaykhaigiang, 'dd/MM/yyyy'), N'')
+                                             + ISNULL((SELECT TOP 1 N', ' + lh.cahoc + N' ' + lh.thu + N' - P.' + lh.phonghoc FROM LICHHOC lh WHERE lh.malop = l.malop), N'')
+                                             + N')'
+                                      FROM LOPHOC l
+                                      JOIN KHOAHOC kh ON l.makhoahoc = kh.makhoahoc
+                                      WHERE l.magiangvien = gv.magiangvien AND ISNULL(l.dahuy, 0) = 0
+                                      ORDER BY l.ngaykhaigiang DESC
+                                      FOR XML PATH(''), TYPE
+                                  ).value('.', 'NVARCHAR(MAX)'), 1, 5, N''), N'Chưa phụ trách lớp nào') AS ChiTietLop
                            FROM GIANGVIEN gv
                            WHERE (@kw = '' OR gv.magiangvien COLLATE Latin1_General_CI_AI LIKE @kw
                                            OR gv.hoten COLLATE Latin1_General_CI_AI LIKE @kw
@@ -110,6 +122,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.GiangVien
             gvGV.DataSource = kncsdl.DocDuLieu(sql, new[] { new SqlParameter("@kw", kwParam) });
             gvGV.DataBind();
         }
+
 
         private void TaiGoiYTimKiem()
         {

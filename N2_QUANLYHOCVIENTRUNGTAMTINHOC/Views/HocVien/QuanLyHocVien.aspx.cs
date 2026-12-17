@@ -97,14 +97,33 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.HocVien
         {
             string kw = (tuKhoa ?? TuKhoaHienTai).Trim();
             string kwParam = string.IsNullOrEmpty(kw) ? "" : "%" + ThoatKyTuLike(kw) + "%";
-            string sql = @"SELECT * FROM HOCVIEN
-                           WHERE (@kw = '' OR mahocvien COLLATE Latin1_General_CI_AI LIKE @kw
-                                           OR hoten COLLATE Latin1_General_CI_AI LIKE @kw
-                                           OR dienthoai COLLATE Latin1_General_CI_AI LIKE @kw)
-                           ORDER BY TRY_CAST(SUBSTRING(mahocvien, 3, 10) AS INT) DESC, mahocvien DESC";
+            string sql = @"SELECT hv.*,
+                                  (SELECT COUNT(*) FROM DANGKY dk
+                                   WHERE dk.mahocvien = hv.mahocvien
+                                     AND ISNULL(dk.trangthailop, N'') NOT LIKE N'%Hủy lớp%'
+                                     AND ISNULL(dk.trangthaithanhtoan, N'') <> N'Đã hoàn tiền') AS SoLopHoc,
+                                  ISNULL(STUFF((
+                                      SELECT '<br/>' + N'• <b>' + ISNULL(l.malop + N' - ' + l.tenlop, kh.tenkhoahoc) + N'</b> (' + kh.tenkhoahoc
+                                             + ISNULL(N', KG: ' + FORMAT(l.ngaykhaigiang, 'dd/MM/yyyy'), N'')
+                                             + N' - ' + ISNULL(dk.trangthaithanhtoan, N'Chưa thanh toán') + N')'
+                                      FROM DANGKY dk
+                                      JOIN KHOAHOC kh ON dk.makhoahoc = kh.makhoahoc
+                                      LEFT JOIN LOPHOC l ON dk.malop = l.malop
+                                      WHERE dk.mahocvien = hv.mahocvien
+                                        AND ISNULL(dk.trangthailop, N'') NOT LIKE N'%Hủy lớp%'
+                                        AND ISNULL(dk.trangthaithanhtoan, N'') <> N'Đã hoàn tiền'
+                                      ORDER BY dk.ngaydangky DESC
+                                      FOR XML PATH(''), TYPE
+                                  ).value('.', 'NVARCHAR(MAX)'), 1, 5, N''), N'Chưa đăng ký lớp nào') AS ChiTietLop
+                           FROM HOCVIEN hv
+                           WHERE (@kw = '' OR hv.mahocvien COLLATE Latin1_General_CI_AI LIKE @kw
+                                           OR hv.hoten COLLATE Latin1_General_CI_AI LIKE @kw
+                                           OR hv.dienthoai COLLATE Latin1_General_CI_AI LIKE @kw)
+                           ORDER BY TRY_CAST(SUBSTRING(hv.mahocvien, 3, 10) AS INT) DESC, hv.mahocvien DESC";
             gvHocVien.DataSource = kncsdl.DocDuLieu(sql, new[] { new SqlParameter("@kw", kwParam) });
             gvHocVien.DataBind();
         }
+
 
         private void TaiGoiYTimKiem()
         {

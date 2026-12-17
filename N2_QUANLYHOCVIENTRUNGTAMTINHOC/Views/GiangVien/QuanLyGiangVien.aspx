@@ -100,7 +100,17 @@
                             <asp:BoundField DataField="dienthoai" HeaderText="Điện thoại" />
                             <asp:BoundField DataField="chuyenmon" HeaderText="Chuyên môn" />
                             <asp:BoundField DataField="hocvi" HeaderText="Học vị" />
-                            <asp:BoundField DataField="SoLop" HeaderText="Số lớp dạy" ItemStyle-CssClass="text-center fw-semibold" />
+                            <asp:TemplateField HeaderText="Số lớp dạy" ItemStyle-CssClass="text-center" HeaderStyle-CssClass="text-center">
+                                <ItemTemplate>
+                                    <span class='<%# Convert.ToInt32(Eval("SoLop")) > 0 ? "badge bg-primary-subtle text-primary border border-primary-subtle px-2 py-1" : "badge bg-light text-muted border px-2 py-1" %>'
+                                          style="cursor: pointer;"
+                                          data-bs-toggle="tooltip" data-bs-html="true" data-bs-placement="left"
+                                          title='<%# Eval("ChiTietLop") %>'>
+                                        <%# Eval("SoLop") %>
+                                    </span>
+                                </ItemTemplate>
+                            </asp:TemplateField>
+
                             <asp:TemplateField HeaderText="Thao tác">
                                 <ItemTemplate>
                                     <div class="d-flex gap-1">
@@ -249,5 +259,21 @@
                 }
             }, 5000);
         });
+
+        function khoiTaoTooltipLop() {
+            if (!window.bootstrap) return;
+            document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (el) {
+                var old = window.bootstrap.Tooltip.getInstance(el);
+                if (old) old.dispose();
+                new window.bootstrap.Tooltip(el, { container: 'body', customClass: 'text-start' });
+            });
+        }
+        window.addEventListener('DOMContentLoaded', function () {
+            khoiTaoTooltipLop();
+            if (window.Sys && Sys.WebForms && Sys.WebForms.PageRequestManager) {
+                Sys.WebForms.PageRequestManager.getInstance().add_endRequest(khoiTaoTooltipLop);
+            }
+        });
+
     </script>
 </asp:Content>

@@ -41,6 +41,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.BaoCao
             {
                 txtTimHVLoc.Text = "";
                 TaiBoLocKhoaVaLop();
+                TaiThangNamCoDangKy("");
                 TaiNam();
                 TaiGoiYTimKiem();
                 TaiTatCaDuLieu();
@@ -131,9 +132,45 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.BaoCao
             ddlLocLopHoc.Items.Insert(0, new ListItem("-- Tất cả Lớp học --", ""));
         }
 
+        private void TaiThangNamCoDangKy(string maKH)
+        {
+            string prevVal = ddlLocThangNamHV.SelectedValue;
+            string sql = @"SELECT DISTINCT YEAR(dk.ngaydangky) AS Nam, MONTH(dk.ngaydangky) AS Thang
+                           FROM DANGKY dk
+                           WHERE dk.ngaydangky IS NOT NULL
+                             AND (@kh = '' OR dk.makhoahoc = @kh)
+                           ORDER BY Nam DESC, Thang DESC";
+            DataTable dt = kncsdl.DocDuLieu(sql, new[] { new SqlParameter("@kh", maKH ?? "") });
+            ddlLocThangNamHV.Items.Clear();
+            ddlLocThangNamHV.Items.Add(new ListItem("-- Tất cả Tháng/Năm --", ""));
+            foreach (DataRow r in dt.Rows)
+            {
+                int nam = Convert.ToInt32(r["Nam"]);
+                int thang = Convert.ToInt32(r["Thang"]);
+                string val = $"{nam}-{thang:D2}";
+                string text = $"Tháng {thang:D2}/{nam}";
+                ddlLocThangNamHV.Items.Add(new ListItem(text, val));
+            }
+            if (!string.IsNullOrEmpty(prevVal) && ddlLocThangNamHV.Items.FindByValue(prevVal) != null)
+                ddlLocThangNamHV.SelectedValue = prevVal;
+        }
+
         private DataTable LayDuLieuHocVienLoc()
         {
-            string sql = @"SELECT dk.madangky, hv.mahocvien, hv.hoten, hv.dienthoai, hv.email,
+            int namLoc = 0, thangLoc = 0;
+            string tnVal = ddlLocThangNamHV.SelectedValue ?? "";
+            if (tnVal.Contains("-"))
+            {
+                string[] parts = tnVal.Split('-');
+                if (parts.Length == 2)
+                {
+                    int.TryParse(parts[0], out namLoc);
+                    int.TryParse(parts[1], out thangLoc);
+                }
+            }
+
+            // Mặc định sắp xếp theo Tên học viên A -> Z (tách từ cuối của hoten)
+            string sql = @"SELECT dk.madangky, dk.ngaydangky, hv.mahocvien, hv.hoten, hv.ngaysinh, hv.gioitinh, hv.dienthoai, hv.email,
                                   kh.makhoahoc, kh.tenkhoahoc,
                                   ISNULL(l.tenlop, N'Chưa xếp lớp') AS tenlop,
                                   kh.hocphi,
@@ -162,11 +199,13 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.BaoCao
                            LEFT JOIN PHIEUTHU pt ON dk.madangky = pt.madangky
                            WHERE (@makh = '' OR kh.makhoahoc = @makh)
                              AND (@malop = '' OR dk.malop = @malop)
+                             AND (@nam = 0 OR YEAR(dk.ngaydangky) = @nam)
+                             AND (@thang = 0 OR MONTH(dk.ngaydangky) = @thang)
                              AND (@kw = '' OR hv.mahocvien COLLATE Latin1_General_CI_AI LIKE @kw 
                                            OR hv.hoten COLLATE Latin1_General_CI_AI LIKE @kw 
                                            OR hv.dienthoai COLLATE Latin1_General_CI_AI LIKE @kw 
                                            OR dk.madangky COLLATE Latin1_General_CI_AI LIKE @kw)
-                           GROUP BY dk.madangky, hv.mahocvien, hv.hoten, hv.dienthoai, hv.email, kh.makhoahoc, kh.tenkhoahoc, l.tenlop, kh.hocphi, dk.trangthailop, dk.trangthaithanhtoan
+                           GROUP BY dk.madangky, dk.ngaydangky, hv.mahocvien, hv.hoten, hv.ngaysinh, hv.gioitinh, hv.dienthoai, hv.email, kh.makhoahoc, kh.tenkhoahoc, l.tenlop, kh.hocphi, dk.trangthailop, dk.trangthaithanhtoan
                            HAVING (@tt = '' 
                                OR (@tt = 'DaHoanTien' AND (ISNULL(dk.trangthailop, N'') LIKE N'%Đã hoàn tiền%' OR ISNULL(dk.trangthaithanhtoan, N'') = N'Đã hoàn tiền'))
                                OR (@tt = 'ChoHoanTien' AND (ISNULL(dk.trangthailop, N'') LIKE N'%Chờ hoàn%' OR ISNULL(dk.trangthaithanhtoan, N'') = N'Chờ hoàn tiền'))
@@ -175,16 +214,63 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.BaoCao
                                OR (@tt = 'DaDongDu' AND ISNULL(dk.trangthailop, N'') NOT LIKE N'%Hủy lớp%' AND ISNULL(dk.trangthaithanhtoan, N'') <> N'Đã hoàn tiền' AND (kh.hocphi - ISNULL(SUM(CASE WHEN pt.sotienthu > 0 AND ISNULL(pt.noidungthu, N'') NOT LIKE N'Chờ xác nhận%' THEN pt.sotienthu ELSE 0 END), 0)) <= 0)
                                OR (@tt = 'ConNoMotPhan' AND ISNULL(dk.trangthailop, N'') NOT LIKE N'%Hủy lớp%' AND ISNULL(dk.trangthaithanhtoan, N'') <> N'Đã hoàn tiền' AND ISNULL(SUM(CASE WHEN pt.sotienthu > 0 AND ISNULL(pt.noidungthu, N'') NOT LIKE N'Chờ xác nhận%' THEN pt.sotienthu ELSE 0 END), 0) > 0 AND (kh.hocphi - ISNULL(SUM(CASE WHEN pt.sotienthu > 0 AND ISNULL(pt.noidungthu, N'') NOT LIKE N'Chờ xác nhận%' THEN pt.sotienthu ELSE 0 END), 0)) > 0)
                                OR (@tt = 'ChuaDong' AND ISNULL(dk.trangthailop, N'') NOT LIKE N'%Hủy lớp%' AND ISNULL(dk.trangthaithanhtoan, N'') <> N'Đã hoàn tiền' AND ISNULL(SUM(CASE WHEN pt.sotienthu > 0 AND ISNULL(pt.noidungthu, N'') NOT LIKE N'Chờ xác nhận%' THEN pt.sotienthu ELSE 0 END), 0) = 0))
-                           ORDER BY dk.madangky DESC";
+                           ORDER BY RIGHT(RTRIM(hv.hoten), CHARINDEX(' ', REVERSE(RTRIM(hv.hoten)) + ' ') - 1) COLLATE Vietnamese_CI_AI ASC,
+                                    hv.hoten COLLATE Vietnamese_CI_AI ASC,
+                                    dk.ngaydangky DESC";
 
             string kw = txtTimHVLoc.Text.Trim();
             SqlParameter[] p = {
                 new SqlParameter("@makh", ddlLocKhoaHoc.SelectedValue ?? ""),
                 new SqlParameter("@malop", ddlLocLopHoc.SelectedValue ?? ""),
+                new SqlParameter("@nam", namLoc),
+                new SqlParameter("@thang", thangLoc),
                 new SqlParameter("@tt", ddlLocTrangThaiHP.SelectedValue ?? ""),
                 new SqlParameter("@kw", string.IsNullOrEmpty(kw) ? "" : "%" + ThoatKyTuLike(kw) + "%")
             };
             return kncsdl.DocDuLieu(sql, p);
+        }
+
+        private DataTable LayDuLieuThongKeSoLopHocVien()
+        {
+            string sql = @"SELECT hv.mahocvien, hv.hoten, hv.ngaysinh, hv.dienthoai, hv.email,
+                                  COUNT(dk.madangky) AS solopdangky,
+                                  MAX(dk.ngaydangky) AS ngaydkgannhat,
+                                  ISNULL(STUFF((
+                                      SELECT '; ' + ISNULL(l2.tenlop, kh2.tenkhoahoc)
+                                      FROM DANGKY dk2
+                                      JOIN KHOAHOC kh2 ON dk2.makhoahoc = kh2.makhoahoc
+                                      LEFT JOIN LOPHOC l2 ON dk2.malop = l2.malop
+                                      WHERE dk2.mahocvien = hv.mahocvien
+                                        AND ISNULL(dk2.trangthailop, N'') NOT LIKE N'%Hủy lớp%'
+                                        AND ISNULL(dk2.trangthaithanhtoan, N'') <> N'Đã hoàn tiền'
+                                      ORDER BY dk2.ngaydangky DESC
+                                      FOR XML PATH(''), TYPE
+                                  ).value('.', 'NVARCHAR(MAX)'), 1, 2, N''), N'Chưa đăng ký') AS danhsachlop,
+                                  ISNULL((
+                                      SELECT SUM(pt.sotienthu)
+                                      FROM PHIEUTHU pt
+                                      JOIN DANGKY dk3 ON pt.madangky = dk3.madangky
+                                      WHERE dk3.mahocvien = hv.mahocvien
+                                        AND ISNULL(dk3.trangthailop, N'') NOT LIKE N'%Hủy lớp%'
+                                        AND ISNULL(dk3.trangthaithanhtoan, N'') <> N'Đã hoàn tiền'
+                                        AND pt.sotienthu > 0
+                                        AND ISNULL(pt.noidungthu, N'') NOT LIKE N'Chờ xác nhận%'
+                                  ), 0) AS tongdadong
+                           FROM HOCVIEN hv
+                           LEFT JOIN DANGKY dk ON hv.mahocvien = dk.mahocvien
+                                              AND ISNULL(dk.trangthailop, N'') NOT LIKE N'%Hủy lớp%'
+                                              AND ISNULL(dk.trangthaithanhtoan, N'') <> N'Đã hoàn tiền'
+                           WHERE (@kw = '' OR hv.mahocvien COLLATE Latin1_General_CI_AI LIKE @kw
+                                           OR hv.hoten COLLATE Latin1_General_CI_AI LIKE @kw
+                                           OR hv.dienthoai COLLATE Latin1_General_CI_AI LIKE @kw)
+                           GROUP BY hv.mahocvien, hv.hoten, hv.ngaysinh, hv.dienthoai, hv.email
+                           ORDER BY RIGHT(RTRIM(hv.hoten), CHARINDEX(' ', REVERSE(RTRIM(hv.hoten)) + ' ') - 1) COLLATE Vietnamese_CI_AI ASC,
+                                    hv.hoten COLLATE Vietnamese_CI_AI ASC";
+
+            string kw = txtTimHVLoc.Text.Trim();
+            return kncsdl.DocDuLieu(sql, new[] {
+                new SqlParameter("@kw", string.IsNullOrEmpty(kw) ? "" : "%" + ThoatKyTuLike(kw) + "%")
+            });
         }
 
         private void TaiDSHocVienTheoBoLoc()
@@ -196,6 +282,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.BaoCao
         protected void ddlLocKhoaHoc_SelectedIndexChanged(object sender, EventArgs e)
         {
             TaiDanhSachLopTheoKhoa(ddlLocKhoaHoc.SelectedValue);
+            TaiThangNamCoDangKy(ddlLocKhoaHoc.SelectedValue);
             gvDSHocVienLoc.PageIndex = 0;
             TaiTatCaDuLieu();
         }
@@ -346,14 +433,15 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.BaoCao
                 tongThu += Convert.ToDecimal(r["tongthucthu"]);
             }
 
+            // Giữ đúng căn giữa (text-center) và căn phải (text-end) để thẳng hàng với cột trên
             if (dt.Rows.Count > 0 && gvThongKeKH.FooterRow != null)
             {
                 gvThongKeKH.FooterRow.CssClass = "table-light fw-bold";
                 gvThongKeKH.FooterRow.Cells[1].Text = "TỔNG CỘNG:";
                 gvThongKeKH.FooterRow.Cells[2].Text = tongDK.ToString("N0");
-                gvThongKeKH.FooterRow.Cells[2].CssClass = "fw-bold text-primary";
+                gvThongKeKH.FooterRow.Cells[2].CssClass = "fw-bold text-primary text-center";
                 gvThongKeKH.FooterRow.Cells[3].Text = tongThu.ToString("N0") + " đ";
-                gvThongKeKH.FooterRow.Cells[3].CssClass = "fw-bold text-success";
+                gvThongKeKH.FooterRow.Cells[3].CssClass = "fw-bold text-success text-end text-nowrap";
             }
 
             string nhanNam = nam == 0 ? "Tất cả năm" : "Năm " + nam;
@@ -396,7 +484,6 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.BaoCao
             var labels = new List<string>();
             var doanhThu = new List<decimal>();
 
-            // Đồng bộ công thức thực thu với Bảng Thống kê: loại bỏ hồ sơ đã hủy lớp / đã hoàn tiền
             if (cheDo == "Nam")
             {
                 string sql = @"SELECT YEAR(pt.ngaythu) AS Nam, ISNULL(SUM(pt.sotienthu), 0) AS TongTien
@@ -483,10 +570,29 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.BaoCao
         {
             if (!LaQuanTriHoacNV) return;
             DataTable dt = LayDuLieuHocVienLoc();
-            XuatFileExcel(dt, "DanhSach_HocVien_HocPhi_" + DateTime.Now.ToString("yyyyMMdd_HHmm"),
-                "DANH SÁCH HỌC VIÊN THEO KHÓA, LỚP & TÌNH TRẠNG HỌC PHÍ",
-                new[] { "Mã ĐK", "Mã HV", "Họ và tên", "Điện thoại", "Khóa học", "Lớp học", "Tổng học phí", "Đã đóng", "Còn nợ", "Trạng thái" },
-                new[] { "madangky", "mahocvien", "hoten", "dienthoai", "tenkhoahoc", "tenlop", "hocphi", "dadong", "conno", "trangthaihp" });
+
+            string tenLopChon = !string.IsNullOrEmpty(ddlLocLopHoc.SelectedValue)
+                ? " - LỚP " + ddlLocLopHoc.SelectedItem.Text.ToUpper()
+                : "";
+            string tenFile = !string.IsNullOrEmpty(ddlLocLopHoc.SelectedValue)
+                ? $"DanhSach_HocVien_{ddlLocLopHoc.SelectedValue}_{DateTime.Now:yyyyMMdd_HHmm}"
+                : $"DanhSach_HocVien_HocPhi_{DateTime.Now:yyyyMMdd_HHmm}";
+
+            XuatFileExcel(dt, tenFile,
+                $"DANH SÁCH HỌC VIÊN THEO KHÓA, LỚP & TÌNH TRẠNG HỌC PHÍ{tenLopChon}",
+                new[] { "Mã ĐK", "Ngày ĐK", "Mã HV", "Họ và tên", "Ngày sinh", "Giới tính", "Điện thoại", "Khóa học", "Lớp học", "Tổng học phí", "Đã đóng", "Còn nợ", "Trạng thái" },
+                new[] { "madangky", "ngaydangky", "mahocvien", "hoten", "ngaysinh", "gioitinh", "dienthoai", "tenkhoahoc", "tenlop", "hocphi", "dadong", "conno", "trangthaihp" });
+        }
+
+        protected void btnXuatThongKeSoLopHV_Click(object sender, EventArgs e)
+        {
+            if (!LaQuanTriHoacNV) return;
+            DataTable dt = LayDuLieuThongKeSoLopHocVien();
+
+            XuatFileExcel(dt, $"ThongKe_SoLop_HocVien_{DateTime.Now:yyyyMMdd_HHmm}",
+                "THỐNG KÊ SỐ LỚP ĐÃ ĐĂNG KÝ CỦA TỪNG HỌC VIÊN",
+                new[] { "Mã HV", "Họ và tên", "Ngày sinh", "Điện thoại", "Email", "Số lớp đã ĐK", "Ngày ĐK gần nhất", "Danh sách lớp đã đăng ký", "Tổng thực đóng (VNĐ)" },
+                new[] { "mahocvien", "hoten", "ngaysinh", "dienthoai", "email", "solopdangky", "ngaydkgannhat", "danhsachlop", "tongdadong" });
         }
 
         protected void btnXuatExcel_Click(object sender, EventArgs e)
@@ -525,7 +631,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.BaoCao
             StringBuilder sb = new StringBuilder();
             sb.Append("<html><head><meta charset='utf-8'></head><body>");
             sb.AppendFormat("<h3 style='color:#0755A6;font-family:Arial;'>{0}</h3>", HttpUtility.HtmlEncode(tieuDe));
-            sb.AppendFormat("<p style='font-family:Arial;font-size:12px;'>Ngày xuất báo cáo: {0:dd/MM/yyyy HH:mm}</p>", DateTime.Now);
+            sb.AppendFormat("<p style='font-family:Arial;font-size:12px;'>Ngày xuất báo cáo: {0:dd/MM/yyyy HH:mm} | Tổng số dòng: {1}</p>", DateTime.Now, dt.Rows.Count);
             sb.Append("<table border='1' style='border-collapse:collapse;font-family:Arial;font-size:13px;'>");
             sb.Append("<tr style='background-color:#1677D2;color:white;font-weight:bold;'>");
             foreach (string h in headers)
@@ -538,11 +644,23 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.BaoCao
                 foreach (string col in columns)
                 {
                     object val = r[col];
-                    if (val is decimal || val is double || val is int || val is long)
+                    if (val == null || val == DBNull.Value)
+                    {
+                        sb.Append("<td style='padding:5px 8px;'></td>");
+                    }
+                    else if (val is DateTime dtVal)
+                    {
+                        sb.AppendFormat("<td style='padding:5px 8px;text-align:center;mso-number-format:\"\\@\";'>{0:dd/MM/yyyy}</td>", dtVal);
+                    }
+                    else if (val is decimal || val is double || val is int || val is long)
+                    {
                         sb.AppendFormat("<td style='padding:5px 8px;text-align:right;'>{0:N0}</td>", val);
+                    }
                     else
+                    {
                         sb.AppendFormat("<td style='padding:5px 8px;mso-number-format:\"\\@\";'>{0}</td>",
-                            HttpUtility.HtmlEncode(LocCongThucExcel(val?.ToString() ?? "")));
+                            HttpUtility.HtmlEncode(LocCongThucExcel(val.ToString())));
+                    }
                 }
                 sb.Append("</tr>");
             }
