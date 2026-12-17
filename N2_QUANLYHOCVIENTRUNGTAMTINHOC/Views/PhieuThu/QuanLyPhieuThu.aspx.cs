@@ -2,6 +2,7 @@
 using System.Data;
 using System.Data.SqlClient;
 using System.Globalization;
+using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Web;
@@ -30,12 +31,13 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.PhieuThu
 
         protected void Page_Load(object sender, EventArgs e)
         {
-            string q = MasterPage.ChuanHoaQuyen(Session["Quyen"]);
-            if (q != "Admin" && q != "NhanVien")
+            if (!LaQuanTriHoacNV)
             {
-                Response.Redirect("~/Dashboard.aspx", true);
+                Response.Redirect("~/Dashboard.aspx", false);
+                Context.ApplicationInstance.CompleteRequest();
                 return;
             }
+
             if (IsPostBack)
             {
                 pnlTB.Visible = false;
@@ -46,11 +48,12 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.PhieuThu
                 txtTim.Text = "";
                 TaiDropdownDangKy();
                 TaiDanhSachPhieuThu();
-                SinhMaPTMoi();
+                TaiGoiYTimKiem();
+                SinhMaPTMoiHienThi();
                 btnLapPhieu.Visible = true;
                 btnSua.Visible = false;
 
-                string maDK = Request.QueryString["madk"];
+                string maDK = Request.QueryString["madk"]?.Trim();
                 if (!string.IsNullOrEmpty(maDK))
                 {
                     TaiDropdownDangKy(maDK);
@@ -60,23 +63,88 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.PhieuThu
             }
         }
 
-        private void SinhMaPTMoi()
+        private static string ThoatKyTuLike(string input)
         {
-            object maxObj = kncsdl.LayGiaTriDon("SELECT ISNULL(MAX(CAST(SUBSTRING(maphieuthu, 3, 10) AS INT)), 0) FROM PHIEUTHU WHERE maphieuthu LIKE 'PT[0-9]%'");
+            if (string.IsNullOrEmpty(input)) return "";
+            return input.Replace("[", "[[]").Replace("%", "[%]").Replace("_", "[_]");
+        }
+
+        private void SinhMaPTMoiHienThi()
+        {
+            object maxObj = kncsdl.LayGiaTriDon(
+                "SELECT ISNULL(MAX(TRY_CAST(SUBSTRING(maphieuthu, 3, 10) AS INT)), 0) FROM PHIEUTHU WHERE maphieuthu LIKE 'PT[0-9]%'");
             int soLuong = Convert.ToInt32(maxObj) + 1;
             string maPT = "PT" + soLuong.ToString("D2");
             while (Convert.ToInt32(kncsdl.LayGiaTriDon("SELECT COUNT(*) FROM PHIEUTHU WHERE maphieuthu=@ma", new[] { new SqlParameter("@ma", maPT) })) > 0)
             {
-                soLuong++;
-                maPT = "PT" + soLuong.ToString("D2");
+                maPT = "PT" + (++soLuong).ToString("D2");
             }
             txtMaPT.Text = maPT;
+        }
+
+        private string SinhMaPTTrongGiaoDich(SqlConnection conn, SqlTransaction tran)
+        {
+            int soLuong;
+            using (SqlCommand cmdMax = new SqlCommand(
+                "SELECT ISNULL(MAX(TRY_CAST(SUBSTRING(maphieuthu, 3, 10) AS INT)), 0) FROM PHIEUTHU WITH (UPDLOCK, HOLDLOCK) WHERE maphieuthu LIKE 'PT[0-9]%'",
+                conn, tran))
+            {
+                soLuong = Convert.ToInt32(cmdMax.ExecuteScalar()) + 1;
+            }
+
+            string maPT = "PT" + soLuong.ToString("D2");
+            using (SqlCommand cmdDup = new SqlCommand("SELECT COUNT(*) FROM PHIEUTHU WHERE maphieuthu=@ma", conn, tran))
+            {
+                cmdDup.Parameters.Add("@ma", SqlDbType.VarChar, 20).Value = maPT;
+                while (Convert.ToInt32(cmdDup.ExecuteScalar()) > 0)
+                {
+                    maPT = "PT" + (++soLuong).ToString("D2");
+                    cmdDup.Parameters["@ma"].Value = maPT;
+                }
+            }
+            return maPT;
+        }
+
+        private bool KiemTraHoSoDaHuyHoacHoanTien(string maDK, SqlConnection conn, SqlTransaction tran)
+        {
+            using (SqlCommand cmd = new SqlCommand(
+                "SELECT ISNULL(trangthailop, N'') AS ttl, ISNULL(trangthaithanhtoan, N'') AS tttt FROM DANGKY WITH (UPDLOCK, HOLDLOCK) WHERE madangky=@dk",
+                conn, tran))
+            {
+                cmd.Parameters.AddWithValue("@dk", maDK);
+                using (SqlDataReader rd = cmd.ExecuteReader())
+                {
+                    if (!rd.Read()) return true;
+                    string ttl = rd["ttl"].ToString();
+                    string tttt = rd["tttt"].ToString();
+                    return ttl.Contains("Hủy lớp") || ttl.Contains("Chờ hoàn") || ttl.Contains("Đã hoàn tiền")
+                        || tttt == "Chờ hoàn tiền" || tttt == "Đã hoàn tiền";
+                }
+            }
+        }
+
+        private decimal LayCongNoTrongGiaoDich(string maDK, string boQuaMaPT, SqlConnection conn, SqlTransaction tran)
+        {
+            string sql = @"SELECT (kh.hocphi - ISNULL((SELECT SUM(sotienthu) FROM PHIEUTHU WITH (UPDLOCK, HOLDLOCK)
+                                                       WHERE madangky=@dk AND (@pt = '' OR maphieuthu <> @pt)
+                                                         AND ISNULL(noidungthu, N'') NOT LIKE N'Chờ xác nhận%'), 0))
+                           FROM DANGKY dk JOIN KHOAHOC kh ON dk.makhoahoc = kh.makhoahoc
+                           WHERE dk.madangky=@dk";
+            using (SqlCommand cmd = new SqlCommand(sql, conn, tran))
+            {
+                cmd.Parameters.AddWithValue("@dk", maDK);
+                cmd.Parameters.AddWithValue("@pt", boQuaMaPT ?? "");
+                object obj = cmd.ExecuteScalar();
+                return (obj != null && obj != DBNull.Value) ? Convert.ToDecimal(obj) : 0;
+            }
         }
 
         private void TaiDropdownDangKy(string giuMaDK = "")
         {
             string sqlDK = @"SELECT dk.madangky, 
-                                    dk.madangky + N' - ' + hv.hoten + N' (Còn nợ: ' + FORMAT(kh.hocphi - ISNULL(SUM(CASE WHEN ISNULL(pt.noidungthu, N'') NOT LIKE N'Chờ xác nhận%' THEN pt.sotienthu ELSE 0 END), 0), 'N0') + N'đ)' AS HienThi
+                                    dk.madangky + N' - ' + hv.hoten + N' (Còn nợ: ' + FORMAT(
+                                        CASE WHEN (kh.hocphi - ISNULL(SUM(CASE WHEN ISNULL(pt.noidungthu, N'') NOT LIKE N'Chờ xác nhận%' THEN pt.sotienthu ELSE 0 END), 0)) < 0 THEN 0
+                                             ELSE (kh.hocphi - ISNULL(SUM(CASE WHEN ISNULL(pt.noidungthu, N'') NOT LIKE N'Chờ xác nhận%' THEN pt.sotienthu ELSE 0 END), 0)) END, 'N0') + N'đ)' AS HienThi
                              FROM DANGKY dk 
                              JOIN HOCVIEN hv ON dk.mahocvien = hv.mahocvien 
                              JOIN KHOAHOC kh ON dk.makhoahoc = kh.makhoahoc
@@ -97,6 +165,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.PhieuThu
         private void TaiDanhSachPhieuThu()
         {
             string kw = TuKhoaHienTai;
+            string kwParam = string.IsNullOrEmpty(kw) ? "" : "%" + ThoatKyTuLike(kw) + "%";
             string sqlPT = @"SELECT pt.*, hv.hoten FROM PHIEUTHU pt 
                              JOIN DANGKY dk ON pt.madangky=dk.madangky 
                              JOIN HOCVIEN hv ON dk.mahocvien=hv.mahocvien
@@ -105,24 +174,26 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.PhieuThu
                                              OR pt.noidungthu COLLATE Latin1_General_CI_AI LIKE @kw 
                                              OR dk.madangky COLLATE Latin1_General_CI_AI LIKE @kw)
                              ORDER BY CASE WHEN ISNULL(pt.noidungthu, N'') LIKE N'Chờ xác nhận%' THEN 0 ELSE 1 END, pt.ngaythu DESC, pt.maphieuthu DESC";
-            gvPhieuThu.DataSource = kncsdl.DocDuLieu(sqlPT, new[] { new SqlParameter("@kw", string.IsNullOrEmpty(kw) ? "" : "%" + kw + "%") });
+            gvPhieuThu.DataSource = kncsdl.DocDuLieu(sqlPT, new[] { new SqlParameter("@kw", kwParam) });
             gvPhieuThu.DataBind();
-
-            TaiGoiYTimKiem();
         }
 
         private void TaiGoiYTimKiem()
         {
-            DataTable dt = kncsdl.DocDuLieu(@" SELECT TOP 50 pt.maphieuthu, hv.hoten FROM PHIEUTHU pt 
+            DataTable dt = kncsdl.DocDuLieu(@"SELECT TOP 50 pt.maphieuthu, hv.hoten FROM PHIEUTHU pt 
                                               JOIN DANGKY dk ON pt.madangky=dk.madangky 
                                               JOIN HOCVIEN hv ON dk.mahocvien=hv.mahocvien 
                                               ORDER BY pt.maphieuthu DESC");
             StringBuilder sb = new StringBuilder();
             foreach (DataRow r in dt.Rows)
             {
-                sb.AppendFormat("<button type=\"button\" class=\"list-group-item list-group-item-action py-2 px-2 small goi-y-item\" data-value=\"{0}\"><strong>{0}</strong> - {1}</button>",
-                    HttpUtility.HtmlAttributeEncode(r["maphieuthu"].ToString()),
-                    HttpUtility.HtmlEncode(r["hoten"].ToString()));
+                string maPT = Convert.ToString(r["maphieuthu"])?.Trim() ?? "";
+                string hoTen = Convert.ToString(r["hoten"])?.Trim() ?? "";
+                sb.AppendFormat(
+                    "<button type=\"button\" class=\"list-group-item list-group-item-action py-2 px-2 small goi-y-item text-start\" data-value=\"{0}\"><strong>{1}</strong> - {2}</button>",
+                    HttpUtility.HtmlAttributeEncode(maPT),
+                    HttpUtility.HtmlEncode(maPT),
+                    HttpUtility.HtmlEncode(hoTen));
             }
             litGoiYPT.Text = sb.ToString();
         }
@@ -142,9 +213,11 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.PhieuThu
                                    ELSE N'Đóng một phần'
                                END
                            WHERE madangky = @dk";
-            SqlCommand cmd = new SqlCommand(sql, conn, tran);
-            cmd.Parameters.AddWithValue("@dk", maDK);
-            cmd.ExecuteNonQuery();
+            using (SqlCommand cmd = new SqlCommand(sql, conn, tran))
+            {
+                cmd.Parameters.AddWithValue("@dk", maDK);
+                cmd.ExecuteNonQuery();
+            }
         }
 
         private void HienThongBao(string msg, bool laLoi = false)
@@ -160,9 +233,9 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.PhieuThu
         {
             soTien = 0;
             string raw = txtSoTien.Text.Replace(",", "").Replace(".", "").Trim();
-            if (string.IsNullOrEmpty(raw) || !decimal.TryParse(raw, NumberStyles.Any, CultureInfo.InvariantCulture, out soTien) || soTien <= 0)
+            if (string.IsNullOrEmpty(raw) || !decimal.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out soTien) || soTien <= 0 || soTien > 1000000000m)
             {
-                HienThongBao("Vui lòng nhập Số tiền thu hợp lệ (lớn hơn 0)!", true);
+                HienThongBao("Vui lòng nhập Số tiền thu hợp lệ (từ 1 đ đến 1.000.000.000 đ)!", true);
                 txtSoTien.Focus();
                 return false;
             }
@@ -173,9 +246,8 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.PhieuThu
         {
             txtSoTien.Text = "";
             txtNoiDung.Text = "";
-         
             TaiDropdownDangKy();
-            SinhMaPTMoi();
+            SinhMaPTMoiHienThi();
             btnLapPhieu.Visible = true;
             btnSua.Visible = false;
         }
@@ -193,56 +265,78 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.PhieuThu
             decimal soTien;
             if (!LaySoTienHopLe(out soTien)) return;
 
+            string noiDung = string.IsNullOrWhiteSpace(txtNoiDung.Text) ? "Thu học phí trực tiếp" : txtNoiDung.Text.Trim();
+            if (noiDung.Length > 255)
+            {
+                HienThongBao("Nội dung thu không được vượt quá 255 ký tự!", true);
+                return;
+            }
+            if (noiDung.StartsWith("Chờ xác nhận", StringComparison.OrdinalIgnoreCase))
+            {
+                HienThongBao("Nội dung phiếu thu trực tiếp không được bắt đầu bằng 'Chờ xác nhận'!", true);
+                return;
+            }
+
             string maDK = ddlDangKy.SelectedValue;
-
-            string ttLop = kncsdl.LayGiaTriDon("SELECT ISNULL(trangthailop, N'') FROM DANGKY WHERE madangky=@dk", new[] { new SqlParameter("@dk", maDK) })?.ToString() ?? "";
-            if (ttLop.Contains("Hủy lớp"))
-            {
-                HienThongBao("Hồ sơ này thuộc lớp đã hủy, không thể lập phiếu thu học phí!", true);
-                return;
-            }
-
-            object conNoObj = kncsdl.LayGiaTriDon(@"SELECT (kh.hocphi - ISNULL((SELECT SUM(sotienthu) FROM PHIEUTHU WHERE madangky=@dk AND ISNULL(noidungthu, N'') NOT LIKE N'Chờ xác nhận%'), 0))
-                                                   FROM DANGKY dk JOIN KHOAHOC kh ON dk.makhoahoc = kh.makhoahoc WHERE dk.madangky=@dk",
-                new[] { new SqlParameter("@dk", maDK) });
-            decimal conNo = conNoObj != null ? Convert.ToDecimal(conNoObj) : 0;
-            if (soTien > conNo)
-            {
-                HienThongBao($"Số tiền thu ({soTien:N0} đ) không được vượt quá số còn nợ ({conNo:N0} đ)!", true);
-                return;
-            }
-
-            SinhMaPTMoi();
 
             using (SqlConnection conn = new SqlConnection(kncsdl.ChuoiKetNoi))
             {
                 conn.Open();
-                SqlTransaction tran = conn.BeginTransaction();
-                try
+                using (SqlTransaction tran = conn.BeginTransaction(IsolationLevel.Serializable))
                 {
-                    SqlCommand cmdPT = new SqlCommand(@"INSERT INTO PHIEUTHU(maphieuthu, ngaythu, sotienthu, nguoithu, phuongthucthanhtoan, noidungthu, madangky)
-                                                        VALUES(@ma, GETDATE(), @tien, @nguoi, @pt, @nd, @dk)", conn, tran);
-                    cmdPT.Parameters.AddWithValue("@ma", txtMaPT.Text.Trim());
-                    cmdPT.Parameters.AddWithValue("@tien", soTien);
-                    cmdPT.Parameters.AddWithValue("@nguoi", Session["HoTen"]?.ToString() ?? "Nhân viên");
-                    cmdPT.Parameters.AddWithValue("@pt", "Tiền mặt");
-                    cmdPT.Parameters.AddWithValue("@nd", string.IsNullOrWhiteSpace(txtNoiDung.Text) ? "Thu học phí trực tiếp" : txtNoiDung.Text.Trim());
-                    cmdPT.Parameters.AddWithValue("@dk", maDK);
-                    cmdPT.ExecuteNonQuery();
+                    try
+                    {
+                        if (KiemTraHoSoDaHuyHoacHoanTien(maDK, conn, tran))
+                        {
+                            tran.Rollback();
+                            HienThongBao("Hồ sơ này không tồn tại hoặc thuộc lớp đã hủy/hoàn tiền, không thể lập phiếu thu!", true);
+                            return;
+                        }
 
-                    DongBoCongNoDangKy(maDK, conn, tran);
+                        decimal conNo = LayCongNoTrongGiaoDich(maDK, "", conn, tran);
+                        if (conNo <= 0)
+                        {
+                            tran.Rollback();
+                            HienThongBao("Hồ sơ này đã đóng đủ học phí!", true);
+                            return;
+                        }
+                        if (soTien > conNo)
+                        {
+                            tran.Rollback();
+                            HienThongBao($"Số tiền thu ({soTien:N0} đ) không được vượt quá số còn nợ ({conNo:N0} đ)!", true);
+                            return;
+                        }
 
-                    tran.Commit();
-                    kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), "Lập phiếu thu", $"Mã PT: {txtMaPT.Text.Trim()} - Số tiền: {soTien:N0}đ");
-                    HienThongBao("Lập phiếu thu và cập nhật công nợ thành công!");
-                    gvPhieuThu.PageIndex = 0;
-                    TaiDanhSachPhieuThu();
-                    LamMoiForm();
-                }
-                catch
-                {
-                    tran.Rollback();
-                    HienThongBao("Lỗi khi lập phiếu thu. Vui lòng thử lại!", true);
+                        string maPT = SinhMaPTTrongGiaoDich(conn, tran);
+
+                        using (SqlCommand cmdPT = new SqlCommand(@"INSERT INTO PHIEUTHU(maphieuthu, ngaythu, sotienthu, nguoithu, phuongthucthanhtoan, noidungthu, madangky)
+                                                                   VALUES(@ma, GETDATE(), @tien, @nguoi, @pt, @nd, @dk)", conn, tran))
+                        {
+                            cmdPT.Parameters.AddWithValue("@ma", maPT);
+                            cmdPT.Parameters.AddWithValue("@tien", soTien);
+                            cmdPT.Parameters.AddWithValue("@nguoi", Session["HoTen"]?.ToString() ?? "Nhân viên");
+                            cmdPT.Parameters.AddWithValue("@pt", "Tiền mặt");
+                            cmdPT.Parameters.AddWithValue("@nd", noiDung);
+                            cmdPT.Parameters.AddWithValue("@dk", maDK);
+                            cmdPT.ExecuteNonQuery();
+                        }
+
+                        DongBoCongNoDangKy(maDK, conn, tran);
+                        tran.Commit();
+
+                        kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), "Lập phiếu thu", $"Mã PT: {maPT} - Hồ sơ: {maDK} - Số tiền: {soTien:N0}đ");
+                        HienThongBao($"Lập phiếu thu {maPT} và cập nhật công nợ thành công!");
+                        gvPhieuThu.PageIndex = 0;
+                        TaiDanhSachPhieuThu();
+                        TaiGoiYTimKiem();
+                        LamMoiForm();
+                    }
+                    catch (Exception ex)
+                    {
+                        tran.Rollback();
+                        kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), "Lỗi lập phiếu thu", ex.GetType().Name);
+                        HienThongBao("Lỗi khi lập phiếu thu. Vui lòng thử lại!", true);
+                    }
                 }
             }
         }
@@ -252,62 +346,113 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.PhieuThu
             if (!LaQuanTriHoacNV) return;
 
             string maPT = txtMaPT.Text.Trim();
-            DataTable dtCu = kncsdl.DocDuLieu("SELECT sotienthu, madangky, phuongthucthanhtoan FROM PHIEUTHU WHERE maphieuthu=@ma", new[] { new SqlParameter("@ma", maPT) });
-            if (dtCu.Rows.Count == 0)
+            string maDKMoi = ddlDangKy.SelectedValue;
+            if (string.IsNullOrEmpty(maPT) || string.IsNullOrEmpty(maDKMoi))
             {
-                HienThongBao("Phiếu thu này chưa có trong danh sách. Hãy bấm Lập phiếu!", true);
-                return;
-            }
-
-            if (Convert.ToDecimal(dtCu.Rows[0]["sotienthu"]) < 0 || dtCu.Rows[0]["phuongthucthanhtoan"].ToString() == "Hoàn tiền học phí")
-            {
-                HienThongBao("Không được phép sửa phiếu chi hoàn tiền học phí!", true);
+                HienThongBao("Vui lòng chọn phiếu thu và hồ sơ đăng ký hợp lệ!", true);
                 return;
             }
 
             decimal soTienMoi;
             if (!LaySoTienHopLe(out soTienMoi)) return;
 
-            string maDKCu = dtCu.Rows[0]["madangky"].ToString();
-            string maDKMoi = ddlDangKy.SelectedValue;
-
-            object conNoObj = kncsdl.LayGiaTriDon(@"SELECT (kh.hocphi - ISNULL((SELECT SUM(sotienthu) FROM PHIEUTHU WHERE madangky=@dk AND maphieuthu<>@pt AND ISNULL(noidungthu, N'') NOT LIKE N'Chờ xác nhận%'), 0))
-                                                   FROM DANGKY dk JOIN KHOAHOC kh ON dk.makhoahoc = kh.makhoahoc WHERE dk.madangky=@dk",
-                new[] { new SqlParameter("@dk", maDKMoi), new SqlParameter("@pt", maPT) });
-            decimal conNoToiDa = conNoObj != null ? Convert.ToDecimal(conNoObj) : 0;
-            if (soTienMoi > conNoToiDa)
+            string noiDungMoi = txtNoiDung.Text.Trim();
+            if (noiDungMoi.Length > 255)
             {
-                HienThongBao($"Số tiền sửa ({soTienMoi:N0} đ) không được vượt quá công nợ tối đa ({conNoToiDa:N0} đ)!", true);
+                HienThongBao("Nội dung thu không được vượt quá 255 ký tự!", true);
+                return;
+            }
+            if (noiDungMoi.StartsWith("Chờ xác nhận", StringComparison.OrdinalIgnoreCase))
+            {
+                HienThongBao("Nội dung phiếu thu đã duyệt không được bắt đầu bằng 'Chờ xác nhận'!", true);
                 return;
             }
 
             using (SqlConnection conn = new SqlConnection(kncsdl.ChuoiKetNoi))
             {
                 conn.Open();
-                SqlTransaction tran = conn.BeginTransaction();
-                try
+                using (SqlTransaction tran = conn.BeginTransaction(IsolationLevel.Serializable))
                 {
-                    SqlCommand cmdPT = new SqlCommand(@"UPDATE PHIEUTHU SET sotienthu=@tien, noidungthu=@nd, madangky=@dk WHERE maphieuthu=@ma", conn, tran);
-                    cmdPT.Parameters.AddWithValue("@ma", maPT);
-                    cmdPT.Parameters.AddWithValue("@tien", soTienMoi);
-                    cmdPT.Parameters.AddWithValue("@nd", txtNoiDung.Text.Trim());
-                    cmdPT.Parameters.AddWithValue("@dk", maDKMoi);
-                    cmdPT.ExecuteNonQuery();
+                    try
+                    {
+                        decimal soTienCu;
+                        string maDKCu, phuongThucCu, noiDungCu;
 
-                    DongBoCongNoDangKy(maDKCu, conn, tran);
-                    if (maDKMoi != maDKCu)
-                        DongBoCongNoDangKy(maDKMoi, conn, tran);
+                        using (SqlCommand cmdCu = new SqlCommand(
+                            "SELECT sotienthu, madangky, ISNULL(phuongthucthanhtoan, N'') AS pt, ISNULL(noidungthu, N'') AS nd FROM PHIEUTHU WITH (UPDLOCK, HOLDLOCK) WHERE maphieuthu=@ma",
+                            conn, tran))
+                        {
+                            cmdCu.Parameters.AddWithValue("@ma", maPT);
+                            using (SqlDataReader rd = cmdCu.ExecuteReader())
+                            {
+                                if (!rd.Read())
+                                {
+                                    tran.Rollback();
+                                    HienThongBao("Phiếu thu này chưa có trong danh sách. Hãy bấm Lập phiếu!", true);
+                                    return;
+                                }
+                                soTienCu = Convert.ToDecimal(rd["sotienthu"]);
+                                maDKCu = rd["madangky"].ToString();
+                                phuongThucCu = rd["pt"].ToString();
+                                noiDungCu = rd["nd"].ToString();
+                            }
+                        }
 
-                    tran.Commit();
-                    kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), "Sửa phiếu thu", $"Mã PT: {maPT} - Số tiền mới: {soTienMoi:N0}đ");
-                    HienThongBao("Cập nhật phiếu thu thành công!");
-                    TaiDanhSachPhieuThu();
-                    LamMoiForm();
-                }
-                catch
-                {
-                    tran.Rollback();
-                    HienThongBao("Lỗi khi cập nhật phiếu thu!", true);
+                        if (soTienCu < 0 || phuongThucCu == "Hoàn tiền học phí")
+                        {
+                            tran.Rollback();
+                            HienThongBao("Không được phép sửa phiếu chi hoàn tiền học phí!", true);
+                            return;
+                        }
+                        if (noiDungCu.StartsWith("Chờ xác nhận", StringComparison.OrdinalIgnoreCase))
+                        {
+                            tran.Rollback();
+                            HienThongBao("Phiếu thu QR đang chờ duyệt ảnh! Hãy dùng nút 'Duyệt ảnh' thay vì sửa trực tiếp.", true);
+                            return;
+                        }
+                        if (KiemTraHoSoDaHuyHoacHoanTien(maDKCu, conn, tran) || (maDKMoi != maDKCu && KiemTraHoSoDaHuyHoacHoanTien(maDKMoi, conn, tran)))
+                        {
+                            tran.Rollback();
+                            HienThongBao("Không thể sửa phiếu thu liên quan đến hồ sơ thuộc lớp đã hủy hoặc đã hoàn tiền!", true);
+                            return;
+                        }
+
+                        decimal conNoToiDa = LayCongNoTrongGiaoDich(maDKMoi, maPT, conn, tran);
+                        if (soTienMoi > conNoToiDa)
+                        {
+                            tran.Rollback();
+                            HienThongBao($"Số tiền sửa ({soTienMoi:N0} đ) không được vượt quá công nợ tối đa ({conNoToiDa:N0} đ)!", true);
+                            return;
+                        }
+
+                        using (SqlCommand cmdPT = new SqlCommand(
+                            "UPDATE PHIEUTHU SET sotienthu=@tien, noidungthu=@nd, madangky=@dk WHERE maphieuthu=@ma",
+                            conn, tran))
+                        {
+                            cmdPT.Parameters.AddWithValue("@ma", maPT);
+                            cmdPT.Parameters.AddWithValue("@tien", soTienMoi);
+                            cmdPT.Parameters.AddWithValue("@nd", string.IsNullOrEmpty(noiDungMoi) ? "Thu học phí trực tiếp" : noiDungMoi);
+                            cmdPT.Parameters.AddWithValue("@dk", maDKMoi);
+                            cmdPT.ExecuteNonQuery();
+                        }
+
+                        DongBoCongNoDangKy(maDKCu, conn, tran);
+                        if (maDKMoi != maDKCu)
+                            DongBoCongNoDangKy(maDKMoi, conn, tran);
+
+                        tran.Commit();
+                        kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), "Sửa phiếu thu", $"Mã PT: {maPT} - Số tiền mới: {soTienMoi:N0}đ");
+                        HienThongBao("Cập nhật phiếu thu thành công!");
+                        TaiDanhSachPhieuThu();
+                        TaiGoiYTimKiem();
+                        LamMoiForm();
+                    }
+                    catch (Exception ex)
+                    {
+                        tran.Rollback();
+                        kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), "Lỗi sửa phiếu thu", $"{maPT}: {ex.GetType().Name}");
+                        HienThongBao("Lỗi khi cập nhật phiếu thu!", true);
+                    }
                 }
             }
         }
@@ -319,6 +464,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.PhieuThu
             txtTim.Text = "";
             gvPhieuThu.PageIndex = 0;
             TaiDanhSachPhieuThu();
+            TaiGoiYTimKiem();
             pnlTB.Visible = false;
         }
 
@@ -330,17 +476,29 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.PhieuThu
                 if (dt.Rows.Count > 0)
                 {
                     DataRow r = dt.Rows[0];
+                    decimal soTien = r["sotienthu"] != DBNull.Value ? Convert.ToDecimal(r["sotienthu"]) : 0;
+                    string pt = Convert.ToString(r["phuongthucthanhtoan"]) ?? "";
+                    string nd = Convert.ToString(r["noidungthu"]) ?? "";
+
+                    if (soTien < 0 || pt == "Hoàn tiền học phí")
+                    {
+                        HienThongBao("Không được phép chỉnh sửa phiếu chi hoàn tiền học phí!", true);
+                        return;
+                    }
+                    if (nd.StartsWith("Chờ xác nhận", StringComparison.OrdinalIgnoreCase))
+                    {
+                        HienThongBao("Phiếu đang chờ duyệt biên lai QR! Vui lòng bấm nút 'Duyệt ảnh' để xử lý.", true);
+                        return;
+                    }
+
                     string maDK = r["madangky"].ToString();
                     TaiDropdownDangKy(maDK);
 
                     txtMaPT.Text = r["maphieuthu"].ToString();
                     if (ddlDangKy.Items.FindByValue(maDK) != null)
                         ddlDangKy.SelectedValue = maDK;
-                    txtSoTien.Text = r["sotienthu"] != DBNull.Value
-                        ? Convert.ToDecimal(r["sotienthu"]).ToString("#,##0", CultureInfo.InvariantCulture)
-                        : "0";
-                   
-                    txtNoiDung.Text = r["noidungthu"].ToString();
+                    txtSoTien.Text = soTien.ToString("#,##0", CultureInfo.InvariantCulture);
+                    txtNoiDung.Text = nd;
                     btnLapPhieu.Visible = false;
                     btnSua.Visible = true;
                     pnlTB.Visible = false;
@@ -357,8 +515,8 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.PhieuThu
                 if (dt.Rows.Count > 0)
                 {
                     DataRow r = dt.Rows[0];
-                    string nd = r["noidungthu"].ToString();
-                    bool dangCho = nd.StartsWith("Chờ xác nhận");
+                    string nd = Convert.ToString(r["noidungthu"]) ?? "";
+                    bool dangCho = nd.StartsWith("Chờ xác nhận", StringComparison.OrdinalIgnoreCase);
 
                     hfMaPTDuyet.Value = maPT;
                     litDuyetMaPT.Text = HttpUtility.HtmlEncode(maPT);
@@ -370,8 +528,8 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.PhieuThu
                         : "<span class='badge bg-success'>Đã đóng học phí</span>";
 
                     var match = Regex.Match(nd, @"Ảnh:\s*([^\)]+)");
-                    string fileName = match.Success ? match.Groups[1].Value.Trim() : "";
-                    string imgUrl = !string.IsNullOrEmpty(fileName) ? ResolveUrl("~/Uploads/BienLai/" + fileName) : "";
+                    string safeFileName = match.Success ? Path.GetFileName(match.Groups[1].Value.Trim()) : "";
+                    string imgUrl = !string.IsNullOrEmpty(safeFileName) ? ResolveUrl("~/Uploads/BienLai/" + safeFileName) : "";
                     imgBienLaiDuyet.ImageUrl = imgUrl;
                     lnkXemAnhGoc.NavigateUrl = imgUrl;
 
@@ -388,60 +546,89 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.PhieuThu
         {
             if (!LaQuanTriHoacNV) return;
 
-            string maPT = hfMaPTDuyet.Value;
+            string maPT = (hfMaPTDuyet.Value ?? "").Trim();
             if (string.IsNullOrEmpty(maPT)) return;
-
-            DataTable dt = kncsdl.DocDuLieu("SELECT madangky, sotienthu, noidungthu FROM PHIEUTHU WHERE maphieuthu=@ma", new[] { new SqlParameter("@ma", maPT) });
-            if (dt.Rows.Count == 0) return;
-
-            string maDK = dt.Rows[0]["madangky"].ToString();
-            decimal soTien = Convert.ToDecimal(dt.Rows[0]["sotienthu"]);
-            string ndCu = dt.Rows[0]["noidungthu"].ToString();
-
-            if (!ndCu.StartsWith("Chờ xác nhận"))
-            {
-                HienThongBao("Phiếu thu này đã được xử lý từ trước!", true);
-                return;
-            }
-
-            object conNoObj = kncsdl.LayGiaTriDon(@"SELECT (kh.hocphi - ISNULL((SELECT SUM(sotienthu) FROM PHIEUTHU WHERE madangky=@dk AND maphieuthu<>@pt AND ISNULL(noidungthu, N'') NOT LIKE N'Chờ xác nhận%'), 0))
-                                                   FROM DANGKY dk JOIN KHOAHOC kh ON dk.makhoahoc = kh.makhoahoc WHERE dk.madangky=@dk",
-                new[] { new SqlParameter("@dk", maDK), new SqlParameter("@pt", maPT) });
-            decimal conNoToiDa = conNoObj != null ? Convert.ToDecimal(conNoObj) : 0;
-
-            if (soTien > conNoToiDa)
-            {
-                HienThongBao($"Duyệt phiếu sẽ làm tổng số tiền thu vượt quá học phí khóa học (Còn nợ: {conNoToiDa:N0} đ). Vui lòng từ chối biên lai hoặc sửa lại số tiền!", true);
-                return;
-            }
-
-            string ndMoi = ndCu.Replace("Chờ xác nhận CK QR", "Đã xác nhận CK QR");
-            if (ndMoi == ndCu) ndMoi = "Đã xác nhận thanh toán - " + ndCu;
 
             using (SqlConnection conn = new SqlConnection(kncsdl.ChuoiKetNoi))
             {
                 conn.Open();
-                SqlTransaction tran = conn.BeginTransaction();
-                try
+                using (SqlTransaction tran = conn.BeginTransaction(IsolationLevel.Serializable))
                 {
-                    SqlCommand cmdPT = new SqlCommand("UPDATE PHIEUTHU SET noidungthu=@nd, nguoithu=@nguoi, ngaythu=GETDATE() WHERE maphieuthu=@ma", conn, tran);
-                    cmdPT.Parameters.AddWithValue("@nd", ndMoi);
-                    cmdPT.Parameters.AddWithValue("@nguoi", Session["HoTen"]?.ToString() ?? "Nhân viên");
-                    cmdPT.Parameters.AddWithValue("@ma", maPT);
-                    cmdPT.ExecuteNonQuery();
+                    try
+                    {
+                        string maDK, ndCu;
+                        decimal soTien;
 
-                    DongBoCongNoDangKy(maDK, conn, tran);
+                        using (SqlCommand cmd = new SqlCommand(
+                            "SELECT madangky, sotienthu, ISNULL(noidungthu, N'') AS nd FROM PHIEUTHU WITH (UPDLOCK, HOLDLOCK) WHERE maphieuthu=@ma",
+                            conn, tran))
+                        {
+                            cmd.Parameters.AddWithValue("@ma", maPT);
+                            using (SqlDataReader rd = cmd.ExecuteReader())
+                            {
+                                if (!rd.Read())
+                                {
+                                    tran.Rollback();
+                                    HienThongBao("Không tìm thấy phiếu thu cần duyệt!", true);
+                                    return;
+                                }
+                                maDK = rd["madangky"].ToString();
+                                soTien = Convert.ToDecimal(rd["sotienthu"]);
+                                ndCu = rd["nd"].ToString();
+                            }
+                        }
 
-                    tran.Commit();
-                    kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), "Xác nhận biên lai QR", $"Duyệt phiếu {maPT} ({soTien:N0}đ) cho hồ sơ {maDK}");
-                    HienThongBao($"Đã xác nhận ảnh biên lai! Phiếu {maPT} ({soTien:N0} đ) đã chuyển sang trạng thái ĐÃ ĐÓNG.");
-                    TaiDropdownDangKy();
-                    TaiDanhSachPhieuThu();
-                }
-                catch
-                {
-                    tran.Rollback();
-                    HienThongBao("Có lỗi khi xác nhận thanh toán!", true);
+                        if (!ndCu.StartsWith("Chờ xác nhận", StringComparison.OrdinalIgnoreCase))
+                        {
+                            tran.Rollback();
+                            HienThongBao("Phiếu thu này đã được xử lý từ trước!", true);
+                            return;
+                        }
+
+                        if (KiemTraHoSoDaHuyHoacHoanTien(maDK, conn, tran))
+                        {
+                            tran.Rollback();
+                            HienThongBao("Hồ sơ này thuộc lớp đã hủy/hoàn tiền, không thể duyệt thu học phí!", true);
+                            return;
+                        }
+
+                        decimal conNoToiDa = LayCongNoTrongGiaoDich(maDK, maPT, conn, tran);
+                        if (soTien > conNoToiDa)
+                        {
+                            tran.Rollback();
+                            HienThongBao($"Duyệt phiếu sẽ làm tổng số tiền thu vượt quá học phí khóa học (Còn nợ: {conNoToiDa:N0} đ). Vui lòng từ chối biên lai!", true);
+                            return;
+                        }
+
+                        string ndMoi = ndCu.Replace("Chờ xác nhận CK QR", "Đã xác nhận CK QR");
+                        if (ndMoi == ndCu) ndMoi = "Đã xác nhận thanh toán - " + ndCu;
+                        if (ndMoi.Length > 255) ndMoi = ndMoi.Substring(0, 255);
+
+                        using (SqlCommand cmdPT = new SqlCommand(
+                            "UPDATE PHIEUTHU SET noidungthu=@nd, nguoithu=@nguoi, ngaythu=GETDATE() WHERE maphieuthu=@ma",
+                            conn, tran))
+                        {
+                            cmdPT.Parameters.AddWithValue("@nd", ndMoi);
+                            cmdPT.Parameters.AddWithValue("@nguoi", Session["HoTen"]?.ToString() ?? "Nhân viên");
+                            cmdPT.Parameters.AddWithValue("@ma", maPT);
+                            cmdPT.ExecuteNonQuery();
+                        }
+
+                        DongBoCongNoDangKy(maDK, conn, tran);
+                        tran.Commit();
+
+                        hfMaPTDuyet.Value = "";
+                        kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), "Xác nhận biên lai QR", $"Duyệt phiếu {maPT} ({soTien:N0}đ) cho hồ sơ {maDK}");
+                        HienThongBao($"Đã xác nhận ảnh biên lai! Phiếu {maPT} ({soTien:N0} đ) đã chuyển sang trạng thái ĐÃ ĐÓNG.");
+                        TaiDropdownDangKy();
+                        TaiDanhSachPhieuThu();
+                    }
+                    catch (Exception ex)
+                    {
+                        tran.Rollback();
+                        kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), "Lỗi duyệt biên lai QR", $"{maPT}: {ex.GetType().Name}");
+                        HienThongBao("Có lỗi khi xác nhận thanh toán!", true);
+                    }
                 }
             }
         }
@@ -450,36 +637,64 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.PhieuThu
         {
             if (!LaQuanTriHoacNV) return;
 
-            string maPT = hfMaPTDuyet.Value;
+            string maPT = (hfMaPTDuyet.Value ?? "").Trim();
             if (string.IsNullOrEmpty(maPT)) return;
-
-            DataTable dt = kncsdl.DocDuLieu("SELECT madangky FROM PHIEUTHU WHERE maphieuthu=@ma", new[] { new SqlParameter("@ma", maPT) });
-            if (dt.Rows.Count == 0) return;
-
-            string maDK = dt.Rows[0]["madangky"].ToString();
 
             using (SqlConnection conn = new SqlConnection(kncsdl.ChuoiKetNoi))
             {
                 conn.Open();
-                SqlTransaction tran = conn.BeginTransaction();
-                try
+                using (SqlTransaction tran = conn.BeginTransaction(IsolationLevel.Serializable))
                 {
-                    SqlCommand cmdXoa = new SqlCommand("DELETE FROM PHIEUTHU WHERE maphieuthu=@ma", conn, tran);
-                    cmdXoa.Parameters.AddWithValue("@ma", maPT);
-                    cmdXoa.ExecuteNonQuery();
+                    try
+                    {
+                        string maDK, ndCu;
+                        using (SqlCommand cmd = new SqlCommand(
+                            "SELECT madangky, ISNULL(noidungthu, N'') AS nd FROM PHIEUTHU WITH (UPDLOCK, HOLDLOCK) WHERE maphieuthu=@ma",
+                            conn, tran))
+                        {
+                            cmd.Parameters.AddWithValue("@ma", maPT);
+                            using (SqlDataReader rd = cmd.ExecuteReader())
+                            {
+                                if (!rd.Read())
+                                {
+                                    tran.Rollback();
+                                    HienThongBao("Phiếu thu không tồn tại hoặc đã được xử lý!", true);
+                                    return;
+                                }
+                                maDK = rd["madangky"].ToString();
+                                ndCu = rd["nd"].ToString();
+                            }
+                        }
 
-                    DongBoCongNoDangKy(maDK, conn, tran);
+                        if (!ndCu.StartsWith("Chờ xác nhận", StringComparison.OrdinalIgnoreCase))
+                        {
+                            tran.Rollback();
+                            HienThongBao("Phiếu thu này đã được xác nhận trước đó nên không thể từ chối!", true);
+                            return;
+                        }
 
-                    tran.Commit();
-                    kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), "Từ chối biên lai QR", $"Từ chối phiếu chờ {maPT} của hồ sơ {maDK}");
-                    HienThongBao($"Đã từ chối biên lai {maPT}. Học viên có thể gửi lại ảnh chuyển khoản khác.", true);
-                    TaiDropdownDangKy();
-                    TaiDanhSachPhieuThu();
-                }
-                catch
-                {
-                    tran.Rollback();
-                    HienThongBao("Có lỗi khi từ chối biên lai!", true);
+                        using (SqlCommand cmdXoa = new SqlCommand("DELETE FROM PHIEUTHU WHERE maphieuthu=@ma", conn, tran))
+                        {
+                            cmdXoa.Parameters.AddWithValue("@ma", maPT);
+                            cmdXoa.ExecuteNonQuery();
+                        }
+
+                        DongBoCongNoDangKy(maDK, conn, tran);
+                        tran.Commit();
+
+                        hfMaPTDuyet.Value = "";
+                        kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), "Từ chối biên lai QR", $"Từ chối phiếu chờ {maPT} của hồ sơ {maDK}");
+                        HienThongBao($"Đã từ chối biên lai {maPT}. Học viên có thể gửi lại ảnh chuyển khoản khác.", true);
+                        TaiDropdownDangKy();
+                        TaiDanhSachPhieuThu();
+                        TaiGoiYTimKiem();
+                    }
+                    catch (Exception ex)
+                    {
+                        tran.Rollback();
+                        kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), "Lỗi từ chối biên lai QR", $"{maPT}: {ex.GetType().Name}");
+                        HienThongBao("Có lỗi khi từ chối biên lai!", true);
+                    }
                 }
             }
         }
@@ -488,44 +703,74 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.PhieuThu
         {
             if (!LaQuanTriHoacNV) return;
 
-            string maPT = hfMaPTXoa.Value;
-            if (!string.IsNullOrEmpty(maPT))
+            string maPT = (hfMaPTXoa.Value ?? "").Trim();
+            if (string.IsNullOrEmpty(maPT)) return;
+
+            using (SqlConnection conn = new SqlConnection(kncsdl.ChuoiKetNoi))
             {
-                DataTable dt = kncsdl.DocDuLieu("SELECT sotienthu, madangky, phuongthucthanhtoan FROM PHIEUTHU WHERE maphieuthu=@ma", new[] { new SqlParameter("@ma", maPT) });
-                if (dt.Rows.Count == 0) return;
-
-                if (Convert.ToDecimal(dt.Rows[0]["sotienthu"]) < 0 || dt.Rows[0]["phuongthucthanhtoan"].ToString() == "Hoàn tiền học phí")
+                conn.Open();
+                using (SqlTransaction tran = conn.BeginTransaction(IsolationLevel.Serializable))
                 {
-                    HienThongBao("Không được phép xóa phiếu chi hoàn tiền học phí!", true);
-                    return;
-                }
-
-                string maDK = dt.Rows[0]["madangky"].ToString();
-
-                using (SqlConnection conn = new SqlConnection(kncsdl.ChuoiKetNoi))
-                {
-                    conn.Open();
-                    SqlTransaction tran = conn.BeginTransaction();
                     try
                     {
-                        SqlCommand cmdXoa = new SqlCommand("DELETE FROM PHIEUTHU WHERE maphieuthu=@ma", conn, tran);
-                        cmdXoa.Parameters.AddWithValue("@ma", maPT);
-                        cmdXoa.ExecuteNonQuery();
+                        decimal soTien;
+                        string maDK, phuongThuc;
+                        using (SqlCommand cmd = new SqlCommand(
+                            "SELECT sotienthu, madangky, ISNULL(phuongthucthanhtoan, N'') AS pt FROM PHIEUTHU WITH (UPDLOCK, HOLDLOCK) WHERE maphieuthu=@ma",
+                            conn, tran))
+                        {
+                            cmd.Parameters.AddWithValue("@ma", maPT);
+                            using (SqlDataReader rd = cmd.ExecuteReader())
+                            {
+                                if (!rd.Read())
+                                {
+                                    tran.Rollback();
+                                    HienThongBao("Phiếu thu không tồn tại hoặc đã bị xóa trước đó!", true);
+                                    return;
+                                }
+                                soTien = Convert.ToDecimal(rd["sotienthu"]);
+                                maDK = rd["madangky"].ToString();
+                                phuongThuc = rd["pt"].ToString();
+                            }
+                        }
+
+                        if (soTien < 0 || phuongThuc == "Hoàn tiền học phí")
+                        {
+                            tran.Rollback();
+                            HienThongBao("Không được phép xóa phiếu chi hoàn tiền học phí!", true);
+                            return;
+                        }
+
+                        if (KiemTraHoSoDaHuyHoacHoanTien(maDK, conn, tran))
+                        {
+                            tran.Rollback();
+                            HienThongBao("Không thể xóa phiếu thu của hồ sơ thuộc lớp đã hủy/đã hoàn tiền để tránh lệch sổ quỹ!", true);
+                            return;
+                        }
+
+                        using (SqlCommand cmdXoa = new SqlCommand("DELETE FROM PHIEUTHU WHERE maphieuthu=@ma", conn, tran))
+                        {
+                            cmdXoa.Parameters.AddWithValue("@ma", maPT);
+                            cmdXoa.ExecuteNonQuery();
+                        }
 
                         DongBoCongNoDangKy(maDK, conn, tran);
-
                         tran.Commit();
+
+                        hfMaPTXoa.Value = "";
                         kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), "Xóa phiếu thu", $"Xóa phiếu {maPT} của hồ sơ {maDK}");
                         HienThongBao("Đã xóa phiếu thu và cập nhật lại công nợ!");
                         if (gvPhieuThu.Rows.Count == 1 && gvPhieuThu.PageIndex > 0)
                             gvPhieuThu.PageIndex--;
                         TaiDropdownDangKy();
                         TaiDanhSachPhieuThu();
+                        TaiGoiYTimKiem();
                         LamMoiForm();
                     }
-                    catch
+                    catch (Exception ex)
                     {
                         tran.Rollback();
+                        kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), "Lỗi xóa phiếu thu", $"{maPT}: {ex.GetType().Name}");
                         HienThongBao("Lỗi khi xóa phiếu thu!", true);
                     }
                 }

@@ -41,6 +41,8 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.TaiKhoan
         /// </remarks>
         protected global::System.Web.UI.WebControls.TextBox txtTimKiem;
 
+        protected global::System.Web.UI.WebControls.Literal litGoiYCapMK;
+
         /// <summary>
         /// btnTim control.
         /// </summary>

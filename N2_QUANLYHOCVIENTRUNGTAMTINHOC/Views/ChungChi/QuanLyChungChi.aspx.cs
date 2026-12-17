@@ -10,14 +10,9 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.ChungChi
 {
     public partial class QuanLyChungChi : System.Web.UI.Page
     {
-        private bool LaQuanTriHoacNV
-        {
-            get
-            {
-                string q = MasterPage.ChuanHoaQuyen(Session["Quyen"]);
-                return q == "Admin" || q == "NhanVien";
-            }
-        }
+        private string QuyenHienTai => MasterPage.ChuanHoaQuyen(Session["Quyen"]);
+        private bool LaHocVien => QuyenHienTai == "HocVien";
+        private bool LaQuanTriHoacNV => QuyenHienTai == "Admin" || QuyenHienTai == "NhanVien";
 
         private string TuKhoaHienTai
         {
@@ -27,7 +22,14 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.ChungChi
 
         protected void Page_Load(object sender, EventArgs e)
         {
-            if (MasterPage.ChuanHoaQuyen(Session["Quyen"]) == "HocVien")
+            if (!LaQuanTriHoacNV && !LaHocVien)
+            {
+                Response.Redirect("~/Dashboard.aspx", false);
+                Context.ApplicationInstance.CompleteRequest();
+                return;
+            }
+
+            if (LaHocVien)
             {
                 divFormCapCC.Visible = false;
                 pnlTimKiemCC.Visible = false;
@@ -44,14 +46,31 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.ChungChi
                 TuKhoaHienTai = "";
                 txtTimCC.Text = "";
                 txtNgayCap.Text = DateTime.Now.ToString("yyyy-MM-dd");
-                TaiBoLocForm();
-                TaiHocVienDat();
-                SinhMaVaSoHieuMoi();
-                CapNhatXepLoaiTuDong();
+                if (LaQuanTriHoacNV)
+                {
+                    TaiBoLocForm();
+                    TaiHocVienDat();
+                    SinhMaVaSoHieuMoiHienThi();
+                    CapNhatXepLoaiTuDong();
+                    TaiGoiYTimKiem();
+                    btnCapCC.Visible = true;
+                    btnCapNhatCC.Visible = false;
+                }
                 TaiDanhSach();
-                btnCapCC.Visible = true;
-                btnCapNhatCC.Visible = false;
             }
+        }
+
+        private static string ThoatKyTuLike(string input)
+        {
+            if (string.IsNullOrEmpty(input)) return "";
+            return input.Replace("[", "[[]").Replace("%", "[%]").Replace("_", "[_]");
+        }
+
+        private static string ChuanHoaXepLoai(string raw)
+        {
+            if (raw == "Xuất sắc" || raw == "Giỏi" || raw == "Khá" || raw == "Trung bình")
+                return raw;
+            return "Trung bình";
         }
 
         private void TaiBoLocForm()
@@ -62,22 +81,23 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.ChungChi
             ddlLocKhoaHoc.DataBind();
             ddlLocKhoaHoc.Items.Insert(0, new ListItem("-- Tất cả khóa --", ""));
 
-            ddlLocNam.DataSource = kncsdl.DocDuLieu("SELECT DISTINCT RIGHT(LTRIM(RTRIM(nienkhoa)), 4) AS Nam FROM KYTHI WHERE ISNUMERIC(RIGHT(LTRIM(RTRIM(nienkhoa)), 4)) = 1 ORDER BY Nam DESC");
+            ddlLocNam.DataSource = kncsdl.DocDuLieu(
+                "SELECT DISTINCT RIGHT(LTRIM(RTRIM(nienkhoa)), 4) AS Nam FROM KYTHI WHERE TRY_CAST(RIGHT(LTRIM(RTRIM(nienkhoa)), 4) AS INT) IS NOT NULL ORDER BY Nam DESC");
             ddlLocNam.DataTextField = "Nam";
             ddlLocNam.DataValueField = "Nam";
             ddlLocNam.DataBind();
             ddlLocNam.Items.Insert(0, new ListItem("-- Tất cả --", ""));
         }
 
-        private void SinhMaVaSoHieuMoi()
+        private void SinhMaVaSoHieuMoiHienThi()
         {
-            object maxObj = kncsdl.LayGiaTriDon("SELECT ISNULL(MAX(CAST(SUBSTRING(machungchi, 3, 10) AS INT)), 0) FROM CHUNGCHI WHERE machungchi LIKE 'CC[0-9]%'");
+            object maxObj = kncsdl.LayGiaTriDon(
+                "SELECT ISNULL(MAX(TRY_CAST(SUBSTRING(machungchi, 3, 10) AS INT)), 0) FROM CHUNGCHI WHERE machungchi LIKE 'CC[0-9]%'");
             int soLuong = Convert.ToInt32(maxObj) + 1;
             string maCC = "CC" + soLuong.ToString("D2");
             while (Convert.ToInt32(kncsdl.LayGiaTriDon("SELECT COUNT(*) FROM CHUNGCHI WHERE machungchi=@ma", new[] { new SqlParameter("@ma", maCC) })) > 0)
             {
-                soLuong++;
-                maCC = "CC" + soLuong.ToString("D2");
+                maCC = "CC" + (++soLuong).ToString("D2");
             }
             txtMaCC.Text = maCC;
 
@@ -86,10 +106,66 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.ChungChi
             string soHieu = $"TTTH-{nam}-{sttSH:D4}";
             while (Convert.ToInt32(kncsdl.LayGiaTriDon("SELECT COUNT(*) FROM CHUNGCHI WHERE sohieuchungchi=@sh", new[] { new SqlParameter("@sh", soHieu) })) > 0)
             {
-                sttSH++;
-                soHieu = $"TTTH-{nam}-{sttSH:D4}";
+                soHieu = $"TTTH-{nam}-{++sttSH:D4}";
             }
             txtSoHieu.Text = soHieu;
+        }
+
+        private void SinhMaVaSoHieuTrongGiaoDich(SqlConnection conn, SqlTransaction tran, out string maCC, out string soHieu)
+        {
+            int soLuong;
+            using (SqlCommand cmdMax = new SqlCommand(
+                "SELECT ISNULL(MAX(TRY_CAST(SUBSTRING(machungchi, 3, 10) AS INT)), 0) FROM CHUNGCHI WITH (UPDLOCK, HOLDLOCK) WHERE machungchi LIKE 'CC[0-9]%'",
+                conn, tran))
+            {
+                soLuong = Convert.ToInt32(cmdMax.ExecuteScalar()) + 1;
+            }
+
+            maCC = "CC" + soLuong.ToString("D2");
+            using (SqlCommand cmdDupCC = new SqlCommand("SELECT COUNT(*) FROM CHUNGCHI WHERE machungchi=@ma", conn, tran))
+            {
+                cmdDupCC.Parameters.Add("@ma", SqlDbType.VarChar, 20).Value = maCC;
+                while (Convert.ToInt32(cmdDupCC.ExecuteScalar()) > 0)
+                {
+                    maCC = "CC" + (++soLuong).ToString("D2");
+                    cmdDupCC.Parameters["@ma"].Value = maCC;
+                }
+            }
+
+            int nam = DateTime.Now.Year;
+            int sttSH = soLuong;
+            soHieu = $"TTTH-{nam}-{sttSH:D4}";
+            using (SqlCommand cmdDupSH = new SqlCommand("SELECT COUNT(*) FROM CHUNGCHI WHERE sohieuchungchi=@sh", conn, tran))
+            {
+                cmdDupSH.Parameters.Add("@sh", SqlDbType.VarChar, 50).Value = soHieu;
+                while (Convert.ToInt32(cmdDupSH.ExecuteScalar()) > 0)
+                {
+                    soHieu = $"TTTH-{nam}-{++sttSH:D4}";
+                    cmdDupSH.Parameters["@sh"].Value = soHieu;
+                }
+            }
+        }
+
+        private bool KiemTraDuDieuKienCapChungChi(string maTG, SqlConnection conn, SqlTransaction tran)
+        {
+            string sql = @"SELECT COUNT(*)
+                           FROM THAM_GIA tg
+                           JOIN KYTHI kt ON tg.makythi = kt.makythi
+                           JOIN KHOAHOC kh ON kt.makhoahoc = kh.makhoahoc
+                           WHERE tg.matg = @tg
+                             AND tg.ketqua = N'Đạt'
+                             AND EXISTS (
+                                 SELECT 1 FROM DANGKY dk
+                                 WHERE dk.mahocvien = tg.mahocvien AND dk.makhoahoc = kt.makhoahoc
+                                   AND ISNULL(dk.trangthailop, N'') NOT LIKE N'%Hủy lớp%'
+                                   AND ISNULL(dk.trangthaithanhtoan, N'') NOT IN (N'Chờ hoàn tiền', N'Đã hoàn tiền')
+                                   AND ISNULL((SELECT SUM(pt.sotienthu) FROM PHIEUTHU pt WHERE pt.madangky = dk.madangky AND ISNULL(pt.noidungthu, N'') NOT LIKE N'Chờ xác nhận%'), 0) >= kh.hocphi
+                             )";
+            using (SqlCommand cmd = new SqlCommand(sql, conn, tran))
+            {
+                cmd.Parameters.AddWithValue("@tg", maTG);
+                return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+            }
         }
 
         private void CapNhatXepLoaiTuDong()
@@ -99,10 +175,12 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.ChungChi
             if (val != null && val != DBNull.Value)
             {
                 decimal diem = Convert.ToDecimal(val);
-                if (diem >= 9.0m) ddlXepLoai.SelectedValue = "Xuất sắc";
-                else if (diem >= 8.0m) ddlXepLoai.SelectedValue = "Giỏi";
-                else if (diem >= 6.5m) ddlXepLoai.SelectedValue = "Khá";
-                else ddlXepLoai.SelectedValue = "Trung bình";
+                string xl = diem >= 9.0m ? "Xuất sắc"
+                          : diem >= 8.0m ? "Giỏi"
+                          : diem >= 6.5m ? "Khá"
+                          : "Trung bình";
+                if (ddlXepLoai.Items.FindByValue(xl) != null)
+                    ddlXepLoai.SelectedValue = xl;
             }
         }
 
@@ -122,6 +200,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.ChungChi
             string maKH = ddlLocKhoaHoc.SelectedValue;
             string nam = ddlLocNam.SelectedValue;
 
+            // Chỉ liệt kê học viên Đạt, đóng đủ học phí và CHƯA được cấp chứng chỉ (trừ bản ghi đang sửa @giuMaTG)
             string sql = @"SELECT tg.matg, 
                                   hv.hoten + N' - ' + kh.tenkhoahoc + N' (' + kt.nienkhoa + N' - Điểm: ' + CAST(tg.diem AS NVARCHAR(10)) + N')' AS HienThi
                            FROM THAM_GIA tg
@@ -129,6 +208,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.ChungChi
                            JOIN KYTHI kt ON tg.makythi = kt.makythi
                            JOIN KHOAHOC kh ON kt.makhoahoc = kh.makhoahoc
                            WHERE ((tg.ketqua = N'Đạt'
+                                   AND NOT EXISTS (SELECT 1 FROM CHUNGCHI cc WHERE cc.matg = tg.matg)
                                    AND EXISTS (
                                        SELECT 1 FROM DANGKY dk
                                        WHERE dk.mahocvien = tg.mahocvien AND dk.makhoahoc = kt.makhoahoc
@@ -144,7 +224,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.ChungChi
                 new SqlParameter("@giuMaTG", giuMaTG ?? ""),
                 new SqlParameter("@maKH", maKH ?? ""),
                 new SqlParameter("@nam", nam ?? ""),
-                new SqlParameter("@namLike", string.IsNullOrEmpty(nam) ? "" : "%" + nam + "%")
+                new SqlParameter("@namLike", string.IsNullOrEmpty(nam) ? "" : "%" + ThoatKyTuLike(nam) + "%")
             };
             ddlThamGia.DataSource = kncsdl.DocDuLieu(sql, p);
             ddlThamGia.DataTextField = "HienThi";
@@ -155,8 +235,8 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.ChungChi
         private void TaiDanhSach()
         {
             string tuKhoa = TuKhoaHienTai;
+            string kwParam = string.IsNullOrEmpty(tuKhoa) ? "" : "%" + ThoatKyTuLike(tuKhoa) + "%";
             string xepLoai = ddlLocXepLoai.SelectedValue;
-            bool isHV = MasterPage.ChuanHoaQuyen(Session["Quyen"]) == "HocVien";
             string user = Session["TenDangNhap"]?.ToString() ?? "";
 
             string sql = @"SELECT cc.*, hv.hoten, tg.diem, kh.tenkhoahoc, kt.nienkhoa
@@ -171,36 +251,39 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.ChungChi
                                            OR cc.machungchi COLLATE Latin1_General_CI_AI LIKE @kw)
                              AND (@xl = '' OR cc.xeploai = @xl)
                              AND (@isHV = 0 OR tg.mahocvien = @user)
-                           ORDER BY cc.ngaycap DESC, cc.machungchi DESC";
+                           ORDER BY cc.ngaycap DESC, TRY_CAST(SUBSTRING(cc.machungchi, 3, 10) AS INT) DESC, cc.machungchi DESC";
             SqlParameter[] p = {
-                new SqlParameter("@kw", string.IsNullOrEmpty(tuKhoa) ? "" : "%" + tuKhoa + "%"),
+                new SqlParameter("@kw", kwParam),
                 new SqlParameter("@xl", xepLoai ?? ""),
-                new SqlParameter("@isHV", isHV ? 1 : 0),
+                new SqlParameter("@isHV", LaHocVien ? 1 : 0),
                 new SqlParameter("@user", user)
             };
-            DataTable dt = kncsdl.DocDuLieu(sql, p);
-            gvChungChi.DataSource = dt;
+            gvChungChi.DataSource = kncsdl.DocDuLieu(sql, p);
             gvChungChi.DataBind();
-
-            if (!isHV) TaiGoiYTimKiem();
         }
 
         private void TaiGoiYTimKiem()
         {
-            string sql = @"SELECT cc.sohieuchungchi, hv.hoten, kh.tenkhoahoc
+            string sql = @"SELECT TOP 50 cc.sohieuchungchi, hv.hoten, kh.tenkhoahoc
                            FROM CHUNGCHI cc
                            JOIN THAM_GIA tg ON cc.matg = tg.matg
                            JOIN HOCVIEN hv ON tg.mahocvien = hv.mahocvien
                            JOIN KYTHI kt ON tg.makythi = kt.makythi
-                           JOIN KHOAHOC kh ON kt.makhoahoc = kh.makhoahoc";
+                           JOIN KHOAHOC kh ON kt.makhoahoc = kh.makhoahoc
+                           ORDER BY cc.ngaycap DESC, TRY_CAST(SUBSTRING(cc.machungchi, 3, 10) AS INT) DESC";
             DataTable dt = kncsdl.DocDuLieu(sql);
             StringBuilder sb = new StringBuilder();
             foreach (DataRow r in dt.Rows)
             {
-                sb.AppendFormat("<button type=\"button\" class=\"list-group-item list-group-item-action py-2 px-2 small goi-y-item\" data-value=\"{0}\"><strong>{0}</strong> - {1} ({2})</button>",
-                    HttpUtility.HtmlAttributeEncode(Convert.ToString(r["sohieuchungchi"])),
-                    HttpUtility.HtmlEncode(Convert.ToString(r["hoten"])),
-                    HttpUtility.HtmlEncode(Convert.ToString(r["tenkhoahoc"])));
+                string sh = Convert.ToString(r["sohieuchungchi"])?.Trim() ?? "";
+                string ten = Convert.ToString(r["hoten"])?.Trim() ?? "";
+                string kh = Convert.ToString(r["tenkhoahoc"])?.Trim() ?? "";
+                sb.AppendFormat(
+                    "<button type=\"button\" class=\"list-group-item list-group-item-action py-2 px-2 small goi-y-item text-start\" data-value=\"{0}\"><strong>{1}</strong> - {2} ({3})</button>",
+                    HttpUtility.HtmlAttributeEncode(sh),
+                    HttpUtility.HtmlEncode(sh),
+                    HttpUtility.HtmlEncode(ten),
+                    HttpUtility.HtmlEncode(kh));
             }
             litGoiYCC.Text = sb.ToString();
         }
@@ -221,7 +304,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.ChungChi
             ddlLocNam.SelectedIndex = 0;
             TaiHocVienDat();
             if (ddlThamGia.Items.Count > 0) ddlThamGia.SelectedIndex = 0;
-            SinhMaVaSoHieuMoi();
+            SinhMaVaSoHieuMoiHienThi();
             CapNhatXepLoaiTuDong();
             btnCapCC.Visible = true;
             btnCapNhatCC.Visible = false;
@@ -235,39 +318,83 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.ChungChi
                 return;
             }
 
-            if (string.IsNullOrEmpty(ddlThamGia.SelectedValue))
+            string maTG = ddlThamGia.SelectedValue;
+            if (string.IsNullOrEmpty(maTG))
             {
                 HienThongBao("Vui lòng chọn Học viên đủ điều kiện!", true);
                 return;
             }
 
-            try
+            DateTime ngayCap = DateTime.Today;
+            if (!string.IsNullOrWhiteSpace(txtNgayCap.Text) && !DateTime.TryParse(txtNgayCap.Text, out ngayCap))
             {
-                string maTG = ddlThamGia.SelectedValue;
-                int checkTG = Convert.ToInt32(kncsdl.LayGiaTriDon("SELECT COUNT(*) FROM CHUNGCHI WHERE matg=@tg", new[] { new SqlParameter("@tg", maTG) }));
-                if (checkTG > 0)
-                {
-                    HienThongBao("Học viên ở kỳ thi này đã được cấp chứng chỉ rồi!", true);
-                    return;
-                }
-
-                SinhMaVaSoHieuMoi();
-                string sql = "INSERT INTO CHUNGCHI(machungchi, ngaycap, sohieuchungchi, xeploai, matg) VALUES(@ma, @nc, @sh, @xl, @tg)";
-                SqlParameter[] p = {
-                    new SqlParameter("@ma", txtMaCC.Text.Trim()),
-                    new SqlParameter("@nc", string.IsNullOrEmpty(txtNgayCap.Text) ? DateTime.Now.ToString("yyyy-MM-dd") : txtNgayCap.Text),
-                    new SqlParameter("@sh", txtSoHieu.Text.Trim()),
-                    new SqlParameter("@xl", ddlXepLoai.SelectedValue),
-                    new SqlParameter("@tg", maTG)
-                };
-                kncsdl.ThucThiLenh(sql, p);
-                kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), "Cấp chứng chỉ", $"Mã CC: {txtMaCC.Text.Trim()} - Số hiệu: {txtSoHieu.Text.Trim()}");
-                HienThongBao("Cấp chứng chỉ thành công!");
-                gvChungChi.PageIndex = 0;
-                TaiDanhSach();
-                LamMoiForm();
+                HienThongBao("Ngày cấp chứng chỉ không hợp lệ!", true);
+                return;
             }
-            catch { HienThongBao("Không thể cấp chứng chỉ lúc này. Vui lòng kiểm tra lại dữ liệu!", true); }
+            ngayCap = ngayCap.Date;
+
+            string xepLoai = ChuanHoaXepLoai(ddlXepLoai.SelectedValue);
+            string maCCMoi = "";
+            string soHieuMoi = "";
+
+            using (SqlConnection conn = new SqlConnection(kncsdl.ChuoiKetNoi))
+            {
+                conn.Open();
+                using (SqlTransaction tran = conn.BeginTransaction(IsolationLevel.Serializable))
+                {
+                    try
+                    {
+                        using (SqlCommand cmdCheckTG = new SqlCommand(
+                            "SELECT COUNT(*) FROM CHUNGCHI WITH (UPDLOCK, HOLDLOCK) WHERE matg=@tg", conn, tran))
+                        {
+                            cmdCheckTG.Parameters.AddWithValue("@tg", maTG);
+                            if (Convert.ToInt32(cmdCheckTG.ExecuteScalar()) > 0)
+                            {
+                                tran.Rollback();
+                                HienThongBao("Học viên ở kỳ thi này đã được cấp chứng chỉ rồi!", true);
+                                return;
+                            }
+                        }
+
+                        if (!KiemTraDuDieuKienCapChungChi(maTG, conn, tran))
+                        {
+                            tran.Rollback();
+                            HienThongBao("Học viên chưa đạt yêu cầu (chưa Đạt kỳ thi hoặc còn nợ học phí/đã hủy lớp) nên không thể cấp chứng chỉ!", true);
+                            return;
+                        }
+
+                        SinhMaVaSoHieuTrongGiaoDich(conn, tran, out maCCMoi, out soHieuMoi);
+
+                        using (SqlCommand cmdIns = new SqlCommand(
+                            "INSERT INTO CHUNGCHI(machungchi, ngaycap, sohieuchungchi, xeploai, matg) VALUES(@ma, @nc, @sh, @xl, @tg)",
+                            conn, tran))
+                        {
+                            cmdIns.Parameters.AddWithValue("@ma", maCCMoi);
+                            cmdIns.Parameters.AddWithValue("@nc", ngayCap);
+                            cmdIns.Parameters.AddWithValue("@sh", soHieuMoi);
+                            cmdIns.Parameters.AddWithValue("@xl", xepLoai);
+                            cmdIns.Parameters.AddWithValue("@tg", maTG);
+                            cmdIns.ExecuteNonQuery();
+                        }
+
+                        tran.Commit();
+                    }
+                    catch (Exception ex)
+                    {
+                        tran.Rollback();
+                        kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), "Lỗi cấp chứng chỉ", $"{maTG}: {ex.GetType().Name}");
+                        HienThongBao("Không thể cấp chứng chỉ lúc này. Vui lòng kiểm tra lại dữ liệu!", true);
+                        return;
+                    }
+                }
+            }
+
+            kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), "Cấp chứng chỉ", $"Mã CC: {maCCMoi} - Số hiệu: {soHieuMoi}");
+            HienThongBao($"Cấp chứng chỉ {soHieuMoi} thành công!");
+            gvChungChi.PageIndex = 0;
+            TaiDanhSach();
+            TaiGoiYTimKiem();
+            LamMoiForm();
         }
 
         protected void btnCapNhatCC_Click(object sender, EventArgs e)
@@ -278,52 +405,117 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.ChungChi
                 return;
             }
 
-            if (string.IsNullOrWhiteSpace(txtMaCC.Text) || string.IsNullOrWhiteSpace(txtSoHieu.Text))
+            string maCC = txtMaCC.Text.Trim();
+            string soHieu = txtSoHieu.Text.Trim();
+            if (string.IsNullOrWhiteSpace(maCC) || string.IsNullOrWhiteSpace(soHieu))
             {
-                HienThongBao("Vui lòng chọn chứng chỉ cần sửa!", true);
+                HienThongBao("Vui lòng chọn chứng chỉ cần sửa và nhập đầy đủ Số hiệu!", true);
+                return;
+            }
+            if (soHieu.Length > 50)
+            {
+                HienThongBao("Số hiệu chứng chỉ không được vượt quá 50 ký tự!", true);
                 return;
             }
 
-            try
+            DateTime ngayCap = DateTime.Today;
+            if (!string.IsNullOrWhiteSpace(txtNgayCap.Text) && !DateTime.TryParse(txtNgayCap.Text, out ngayCap))
             {
-                string maCC = txtMaCC.Text.Trim();
-                DataTable dtGoc = kncsdl.DocDuLieu("SELECT matg FROM CHUNGCHI WHERE machungchi=@ma", new[] { new SqlParameter("@ma", maCC) });
-                if (dtGoc.Rows.Count == 0)
-                {
-                    HienThongBao("Chứng chỉ này chưa có trong danh sách. Hãy bấm Cấp Chứng chỉ!", true);
-                    return;
-                }
+                HienThongBao("Ngày cấp chứng chỉ không hợp lệ!", true);
+                return;
+            }
+            ngayCap = ngayCap.Date;
+            string xepLoai = ChuanHoaXepLoai(ddlXepLoai.SelectedValue);
 
-                // Tránh rơi về người đầu danh sách nếu dropdown trống; đồng thời chặn gán sang người khác đã có chứng chỉ
-                string maTGGoc = dtGoc.Rows[0]["matg"].ToString();
-                string maTGMoi = !string.IsNullOrEmpty(ddlThamGia.SelectedValue) ? ddlThamGia.SelectedValue : maTGGoc;
-                if (maTGMoi != maTGGoc)
+            using (SqlConnection conn = new SqlConnection(kncsdl.ChuoiKetNoi))
+            {
+                conn.Open();
+                using (SqlTransaction tran = conn.BeginTransaction(IsolationLevel.Serializable))
                 {
-                    int daCoCCKhac = Convert.ToInt32(kncsdl.LayGiaTriDon("SELECT COUNT(*) FROM CHUNGCHI WHERE matg=@tg AND machungchi<>@ma",
-                        new[] { new SqlParameter("@tg", maTGMoi), new SqlParameter("@ma", maCC) }));
-                    if (daCoCCKhac > 0)
+                    try
                     {
-                        HienThongBao("Học viên được chọn đã có chứng chỉ khác rồi!", true);
+                        string maTGGoc;
+                        using (SqlCommand cmdGoc = new SqlCommand(
+                            "SELECT matg FROM CHUNGCHI WITH (UPDLOCK, HOLDLOCK) WHERE machungchi=@ma", conn, tran))
+                        {
+                            cmdGoc.Parameters.AddWithValue("@ma", maCC);
+                            object obj = cmdGoc.ExecuteScalar();
+                            if (obj == null || obj == DBNull.Value)
+                            {
+                                tran.Rollback();
+                                HienThongBao("Chứng chỉ này chưa có trong danh sách. Hãy bấm Cấp Chứng chỉ!", true);
+                                return;
+                            }
+                            maTGGoc = obj.ToString();
+                        }
+
+                        using (SqlCommand cmdTrungSH = new SqlCommand(
+                            "SELECT COUNT(*) FROM CHUNGCHI WHERE sohieuchungchi=@sh AND machungchi<>@ma", conn, tran))
+                        {
+                            cmdTrungSH.Parameters.AddWithValue("@sh", soHieu);
+                            cmdTrungSH.Parameters.AddWithValue("@ma", maCC);
+                            if (Convert.ToInt32(cmdTrungSH.ExecuteScalar()) > 0)
+                            {
+                                tran.Rollback();
+                                HienThongBao($"Số hiệu chứng chỉ '{soHieu}' đã tồn tại ở bản ghi khác!", true);
+                                return;
+                            }
+                        }
+
+                        string maTGMoi = !string.IsNullOrEmpty(ddlThamGia.SelectedValue) ? ddlThamGia.SelectedValue : maTGGoc;
+                        if (maTGMoi != maTGGoc)
+                        {
+                            using (SqlCommand cmdTrungTG = new SqlCommand(
+                                "SELECT COUNT(*) FROM CHUNGCHI WHERE matg=@tg AND machungchi<>@ma", conn, tran))
+                            {
+                                cmdTrungTG.Parameters.AddWithValue("@tg", maTGMoi);
+                                cmdTrungTG.Parameters.AddWithValue("@ma", maCC);
+                                if (Convert.ToInt32(cmdTrungTG.ExecuteScalar()) > 0)
+                                {
+                                    tran.Rollback();
+                                    HienThongBao("Học viên được chọn đã có chứng chỉ khác rồi!", true);
+                                    return;
+                                }
+                            }
+
+                            if (!KiemTraDuDieuKienCapChungChi(maTGMoi, conn, tran))
+                            {
+                                tran.Rollback();
+                                HienThongBao("Học viên được chọn chưa đủ điều kiện cấp chứng chỉ!", true);
+                                return;
+                            }
+                        }
+
+                        using (SqlCommand cmdUpd = new SqlCommand(
+                            "UPDATE CHUNGCHI SET ngaycap=@nc, sohieuchungchi=@sh, xeploai=@xl, matg=@tg WHERE machungchi=@ma",
+                            conn, tran))
+                        {
+                            cmdUpd.Parameters.AddWithValue("@ma", maCC);
+                            cmdUpd.Parameters.AddWithValue("@nc", ngayCap);
+                            cmdUpd.Parameters.AddWithValue("@sh", soHieu);
+                            cmdUpd.Parameters.AddWithValue("@xl", xepLoai);
+                            cmdUpd.Parameters.AddWithValue("@tg", maTGMoi);
+                            cmdUpd.ExecuteNonQuery();
+                        }
+
+                        tran.Commit();
+                    }
+                    catch (Exception ex)
+                    {
+                        tran.Rollback();
+                        kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), "Lỗi sửa chứng chỉ", $"{maCC}: {ex.GetType().Name}");
+                        HienThongBao("Không thể cập nhật chứng chỉ lúc này!", true);
                         return;
                     }
                 }
-
-                string sql = "UPDATE CHUNGCHI SET ngaycap=@nc, sohieuchungchi=@sh, xeploai=@xl, matg=@tg WHERE machungchi=@ma";
-                SqlParameter[] p = {
-                    new SqlParameter("@ma", maCC),
-                    new SqlParameter("@nc", string.IsNullOrEmpty(txtNgayCap.Text) ? DateTime.Now.ToString("yyyy-MM-dd") : txtNgayCap.Text),
-                    new SqlParameter("@sh", txtSoHieu.Text.Trim()),
-                    new SqlParameter("@xl", ddlXepLoai.SelectedValue),
-                    new SqlParameter("@tg", maTGMoi)
-                };
-                kncsdl.ThucThiLenh(sql, p);
-                kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), "Cập nhật chứng chỉ", $"Mã CC: {maCC}");
-                HienThongBao("Cập nhật chứng chỉ thành công!");
-                gvChungChi.PageIndex = 0;
-                TaiDanhSach();
-                LamMoiForm();
             }
-            catch { HienThongBao("Không thể cập nhật chứng chỉ lúc này!", true); }
+
+            kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), "Cập nhật chứng chỉ", $"Mã CC: {maCC} - Số hiệu: {soHieu}");
+            HienThongBao("Cập nhật chứng chỉ thành công!");
+            gvChungChi.PageIndex = 0;
+            TaiDanhSach();
+            TaiGoiYTimKiem();
+            LamMoiForm();
         }
 
         protected void btnLamMoiCC_Click(object sender, EventArgs e)
@@ -334,6 +526,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.ChungChi
             ddlLocXepLoai.SelectedIndex = 0;
             gvChungChi.PageIndex = 0;
             TaiDanhSach();
+            TaiGoiYTimKiem();
             pnlTB.Visible = false;
         }
 
@@ -355,7 +548,9 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.ChungChi
 
                     txtMaCC.Text = r["machungchi"].ToString();
                     txtSoHieu.Text = r["sohieuchungchi"].ToString();
-                    ddlXepLoai.SelectedValue = r["xeploai"].ToString();
+                    string xl = Convert.ToString(r["xeploai"]) ?? "Trung bình";
+                    if (ddlXepLoai.Items.FindByValue(xl) != null)
+                        ddlXepLoai.SelectedValue = xl;
                     if (ddlThamGia.Items.FindByValue(maTG) != null)
                         ddlThamGia.SelectedValue = maTG;
                     if (r["ngaycap"] != DBNull.Value)
@@ -375,20 +570,31 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.ChungChi
                 return;
             }
 
-            string ma = hfMaCCXoa.Value;
-            if (!string.IsNullOrEmpty(ma))
+            string ma = (hfMaCCXoa.Value ?? "").Trim();
+            if (string.IsNullOrEmpty(ma)) return;
+
+            try
             {
-                try
+                int kq = kncsdl.ThucThiLenh("DELETE FROM CHUNGCHI WHERE machungchi=@ma", new[] { new SqlParameter("@ma", ma) });
+                if (kq == 0)
                 {
-                    kncsdl.ThucThiLenh("DELETE FROM CHUNGCHI WHERE machungchi=@ma", new[] { new SqlParameter("@ma", ma) });
-                    kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), "Xóa chứng chỉ", $"Mã CC: {ma}");
-                    HienThongBao("Đã xóa chứng chỉ thành công.");
-                    if (gvChungChi.Rows.Count == 1 && gvChungChi.PageIndex > 0)
-                        gvChungChi.PageIndex--;
-                    TaiDanhSach();
-                    LamMoiForm();
+                    HienThongBao("Chứng chỉ không tồn tại hoặc đã bị xóa trước đó!", true);
+                    return;
                 }
-                catch { HienThongBao("Không thể xóa chứng chỉ này!", true); }
+
+                hfMaCCXoa.Value = "";
+                kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), "Xóa chứng chỉ", $"Mã CC: {ma}");
+                HienThongBao("Đã xóa chứng chỉ thành công.");
+                if (gvChungChi.Rows.Count == 1 && gvChungChi.PageIndex > 0)
+                    gvChungChi.PageIndex--;
+                TaiDanhSach();
+                TaiGoiYTimKiem();
+                LamMoiForm();
+            }
+            catch (Exception ex)
+            {
+                kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), "Lỗi xóa chứng chỉ", $"{ma}: {ex.GetType().Name}");
+                HienThongBao("Không thể xóa chứng chỉ này!", true);
             }
         }
 

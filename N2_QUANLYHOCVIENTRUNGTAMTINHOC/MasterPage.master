@@ -30,30 +30,24 @@
         .sidebar-backdrop.show { display: block; }
 
         /* MENU TRÁI MÀU TRẦM (DEEP SLATE #1E293B) */
-               /* MENU TRÁI MÀU TRẦM - CỐ ĐỊNH TUYỆT ĐỐI, KHÔNG BỊ MẤT KHI MỞ MODAL */
         .sidebar {
             position: fixed !important;
-            top: 0 !important;
-            left: 0 !important;
-            bottom: 0 !important;
-            height: 100vh !important;
+            top: 0;
+            left: 0;
+            bottom: 0;
             width: 256px;
             display: flex;
             flex-direction: column;
             background: linear-gradient(180deg, #1E293B 0%, #0F172A 100%) !important;
             border-right: 1px solid rgba(255, 255, 255, 0.08) !important;
             transform: translateX(-100%);
-            z-index: 1045 !important;
+            transition: transform 0.25s ease, width 0.25s ease;
+            z-index: 1050 !important;
             margin: 0 !important;
         }
 
-        body.ui-ready .sidebar,
-        body.ui-ready .main-panel {
-            transition: transform 0.22s ease, margin-left 0.22s ease, width 0.22s ease;
-        }
-
         .sidebar.mobile-open {
-            transform: translateX(0) !important;
+            transform: translateX(0);
         }
 
         .main-panel {
@@ -68,30 +62,22 @@
 
         @media (min-width: 992px) {
             .sidebar {
-                width: 244px !important;
-                min-width: 244px !important;
-                max-width: 244px !important;
-                transform: translateX(0) !important;
-                z-index: 1030 !important;
+                position: sticky !important;
+                top: 0;
+                height: 100vh;
+                min-width: 244px;
+                width: 244px;
+                transform: translateX(0);
+                z-index: 1020 !important;
             }
             .sidebar.collapsed {
-                transform: translateX(-100%) !important;
-            }
-            .main-panel {
-                margin-left: 244px !important;
-                width: calc(100% - 244px) !important;
-                max-width: calc(100% - 244px) !important;
-            }
-            .sidebar.collapsed ~ .main-panel {
-                margin-left: 0 !important;
-                width: 100% !important;
-                max-width: 100% !important;
+                width: 0 !important;
+                min-width: 0 !important;
+                overflow: hidden;
+                border-right: none !important;
             }
             .sidebar-backdrop { display: none !important; }
         }
-
-
-       
 
         .sidebar-brand {
             padding: 16px 16px 13px;
@@ -353,14 +339,15 @@
         if (m) {
             m.addEventListener('hidden.bs.modal', function () {
                 ['txtMKCu', 'txtMKMoi', 'txtMKXacNhan'].forEach(function (id) {
-                    var e = document.getElementById(id);
+                    var e = m.querySelector('[id="' + id + '"]');
                     if (e) { e.value = ''; e.type = 'password'; }
                 });
                 m.querySelectorAll('.bi-eye-slash').forEach(function (i) {
                     i.classList.remove('bi-eye-slash');
                     i.classList.add('bi-eye');
                 });
-                anLoiDoiMK();
+                _lastCheckedMKCu = '';
+                anLoiDoiMK(true);
             });
         }
 
@@ -371,8 +358,13 @@
         });
     });
 
+    function layInputModalDoiMK(id) {
+        var modal = document.getElementById('modalDoiMatKhau');
+        return modal ? modal.querySelector('[id="' + id + '"]') : document.getElementById(id);
+    }
+
     function toggleHienMatKhau(inputId, btn) {
-        var inp = document.getElementById(inputId);
+        var inp = layInputModalDoiMK(inputId);
         if (!inp) return;
         var icon = btn.querySelector('i');
         if (inp.type === 'password') {
@@ -384,9 +376,14 @@
         }
     }
 
-    function anLoiDoiMK() {
+    function anLoiDoiMK(xoaCaLoiMKCu) {
         var pnl = document.getElementById('pnlLoiDoiMK');
-        if (pnl && !pnl.classList.contains('d-none')) pnl.classList.add('d-none');
+        if (!pnl || pnl.classList.contains('d-none')) return;
+        if (!xoaCaLoiMKCu) {
+            var span = document.getElementById('spanLoiDoiMK');
+            if (span && span.innerText.indexOf('Mật khẩu hiện tại không chính xác') !== -1) return;
+        }
+        pnl.classList.add('d-none');
     }
 
     function baoLoiTrongModalDoiMK(msg) {
@@ -398,19 +395,37 @@
         }
     }
 
-    function kiemTraFormDoiMK() {
-        anLoiDoiMK();
-        var mkCu = (document.getElementById('txtMKCu')?.value || '').trim();
-        var mkMoi = (document.getElementById('txtMKMoi')?.value || '').trim();
-        var mkXN = (document.getElementById('txtMKXacNhan')?.value || '').trim();
+    var _lastCheckedMKCu = '';
+    function kiemTraMKCuAsync() {
+        var inp = layInputModalDoiMK('txtMKCu');
+        if (!inp) return;
+        var val = (inp.value || '').trim();
+        if (!val) {
+            _lastCheckedMKCu = '';
+            return;
+        }
+        if (val === _lastCheckedMKCu) return;
+        _lastCheckedMKCu = val;
+        var btnCheck = document.getElementById('btnKiemTraMKCu');
+        if (btnCheck) btnCheck.click();
+    }
 
-        if (!mkCu) { baoLoiTrongModalDoiMK('Vui lòng nhập Mật khẩu hiện tại!'); document.getElementById('txtMKCu')?.focus(); return false; }
-        if (!mkMoi) { baoLoiTrongModalDoiMK('Vui lòng nhập Mật khẩu mới!'); document.getElementById('txtMKMoi')?.focus(); return false; }
-        if (mkMoi.indexOf(' ') !== -1) { baoLoiTrongModalDoiMK('Mật khẩu mới không được chứa khoảng trắng!'); document.getElementById('txtMKMoi')?.focus(); return false; }
-        if (mkMoi.length < 6 || mkMoi.length > 50) { baoLoiTrongModalDoiMK('Mật khẩu mới phải từ 6 đến 50 ký tự!'); document.getElementById('txtMKMoi')?.focus(); return false; }
-        if (mkMoi === mkCu) { baoLoiTrongModalDoiMK('Mật khẩu mới không được trùng với mật khẩu hiện tại!'); document.getElementById('txtMKMoi')?.focus(); return false; }
-        if (!mkXN) { baoLoiTrongModalDoiMK('Vui lòng nhập Xác nhận mật khẩu mới!'); document.getElementById('txtMKXacNhan')?.focus(); return false; }
-        if (mkMoi !== mkXN) { baoLoiTrongModalDoiMK('Xác nhận mật khẩu mới không khớp!'); document.getElementById('txtMKXacNhan')?.focus(); return false; }
+    function kiemTraFormDoiMK() {
+        anLoiDoiMK(true);
+        var elCu = layInputModalDoiMK('txtMKCu');
+        var elMoi = layInputModalDoiMK('txtMKMoi');
+        var elXN = layInputModalDoiMK('txtMKXacNhan');
+        var mkCu = (elCu ? elCu.value : '').trim();
+        var mkMoi = (elMoi ? elMoi.value : '').trim();
+        var mkXN = (elXN ? elXN.value : '').trim();
+
+        if (!mkCu) { baoLoiTrongModalDoiMK('Vui lòng nhập Mật khẩu hiện tại!'); if (elCu) elCu.focus(); return false; }
+        if (!mkMoi) { baoLoiTrongModalDoiMK('Vui lòng nhập Mật khẩu mới!'); if (elMoi) elMoi.focus(); return false; }
+        if (mkMoi.indexOf(' ') !== -1) { baoLoiTrongModalDoiMK('Mật khẩu mới không được chứa khoảng trắng!'); if (elMoi) elMoi.focus(); return false; }
+        if (mkMoi.length < 6 || mkMoi.length > 50) { baoLoiTrongModalDoiMK('Mật khẩu mới phải từ 6 đến 50 ký tự!'); if (elMoi) elMoi.focus(); return false; }
+        if (mkMoi === mkCu) { baoLoiTrongModalDoiMK('Mật khẩu mới không được trùng với mật khẩu hiện tại!'); if (elMoi) elMoi.focus(); return false; }
+        if (!mkXN) { baoLoiTrongModalDoiMK('Vui lòng nhập Xác nhận mật khẩu mới!'); if (elXN) elXN.focus(); return false; }
+        if (mkMoi !== mkXN) { baoLoiTrongModalDoiMK('Xác nhận mật khẩu mới không khớp!'); if (elXN) elXN.focus(); return false; }
         return true;
     }
 
@@ -483,92 +498,7 @@
             sidebar.classList.toggle('collapsed');
             localStorage.setItem('sidebar_collapsed', String(sidebar.classList.contains('collapsed')));
         }
-}
-// Chống giật trang, giữ vị trí cuộn tức thì & xử lý mượt sau khi UpdatePanel cập nhật
-(function () {
-    var scrollKey = 'global_scroll_' + window.location.pathname.toLowerCase();
-
-    window.addEventListener('beforeunload', function () {
-        sessionStorage.setItem(scrollKey, String(window.scrollY));
-    });
-
-    document.addEventListener('DOMContentLoaded', function () {
-        var saved = sessionStorage.getItem(scrollKey);
-        if (saved !== null) {
-            window.scrollTo(0, parseInt(saved, 10) || 0);
-        }
-        requestAnimationFrame(function () {
-            document.body.classList.add('ui-ready');
-        });
-
-        if (window.Sys && Sys.WebForms && Sys.WebForms.PageRequestManager) {
-            var prm = Sys.WebForms.PageRequestManager.getInstance();
-
-            prm.add_beginRequest(function () {
-                sessionStorage.setItem(scrollKey, String(window.scrollY));
-                // Đóng nền mờ modal cũ nếu đang mở để tránh kẹt màn hình tối
-                document.querySelectorAll('.modal.show').forEach(function (m) {
-                    if (window.bootstrap) {
-                        var inst = bootstrap.Modal.getInstance(m);
-                        if (inst) inst.hide();
-                    }
-                });
-                document.querySelectorAll('.modal-backdrop').forEach(function (b) { b.remove(); });
-                document.body.classList.remove('modal-open');
-                document.body.style.removeProperty('overflow');
-                document.body.style.removeProperty('padding-right');
-            });
-
-            prm.add_endRequest(function () {
-                var pos = sessionStorage.getItem(scrollKey);
-                if (pos !== null) {
-                    window.scrollTo(0, parseInt(pos, 10) || 0);
-                }
-
-                // Hủy biểu đồ Chart.js cũ trước khi vẽ lại biểu đồ sau AJAX postback
-                if (window.Chart) {
-                    document.querySelectorAll('#upMainContent canvas').forEach(function (cv) {
-                        var ch = Chart.getChart(cv);
-                        if (ch) ch.destroy();
-                    });
-                }
-
-                // Chạy lại các script khởi tạo bên trong vùng nội dung vừa cập nhật
-                var up = document.getElementById('upMainContent');
-                if (up) {
-                    up.querySelectorAll('script:not([src])').forEach(function (oldSc) {
-                        var newSc = document.createElement('script');
-                        newSc.textContent = oldSc.textContent;
-                        document.body.appendChild(newSc);
-                        document.body.removeChild(newSc);
-                    });
-                }
-
-                // Kích hoạt lại sự kiện khởi tạo gợi ý tìm kiếm & tự ẩn thông báo #pnlTB
-                if (typeof thietLapGoiYDK === 'function') thietLapGoiYDK();
-                if (typeof thietLapGoiYLop === 'function') thietLapGoiYLop();
-                if (typeof thietLapTuDongGioTheoCa === 'function') thietLapTuDongGioTheoCa();
-                if (typeof thietLapGoiYPT === 'function') thietLapGoiYPT();
-                if (typeof thietLapGoiYCC === 'function') thietLapGoiYCC();
-                if (typeof thietLapTimKiem === 'function') thietLapTimKiem();
-                if (typeof thietLapGoiYGV === 'function') thietLapGoiYGV();
-                if (typeof thietLapGoiY === 'function') thietLapGoiY();
-
-                var tb = document.getElementById('pnlTB') || document.getElementById('pnlThongBao');
-                if (tb && tb.style.display !== 'none') {
-                    setTimeout(function () {
-                        if (tb) {
-                            tb.style.transition = 'opacity 0.4s ease';
-                            tb.style.opacity = '0';
-                            setTimeout(function () { if (tb) tb.style.display = 'none'; }, 400);
-                        }
-                    }, 4500);
-                }
-            });
-        }
-    });
-})();
-
+    }
     </script>
 </head>
 
@@ -726,12 +656,7 @@
                     </nav>
                     <% } %>
 
-                     <asp:UpdatePanel ID="upMainContent" runat="server" UpdateMode="Conditional" ChildrenAsTriggers="true">
-                        <ContentTemplate>
-                            <asp:ContentPlaceHolder ID="MainContent" runat="server" />
-                        </ContentTemplate>
-                    </asp:UpdatePanel>
-
+                    <asp:ContentPlaceHolder ID="MainContent" runat="server" />
                 </main>
 
                 <footer class="app-footer">
@@ -786,6 +711,7 @@
                             </ContentTemplate>
                             <Triggers>
                                 <asp:AsyncPostBackTrigger ControlID="btnLuuMatKhau" EventName="Click" />
+                                <asp:AsyncPostBackTrigger ControlID="btnKiemTraMKCu" EventName="Click" />
                             </Triggers>
                         </asp:UpdatePanel>
 
@@ -793,7 +719,7 @@
                             <label class="small fw-bold">Mật khẩu hiện tại (SĐT nếu đăng nhập lần đầu) (*)</label>
                             <div class="input-group">
                                 <asp:TextBox ID="txtMKCu" runat="server" ClientIDMode="Static" TextMode="Password"
-                                    CssClass="form-control" autocomplete="new-password" oninput="anLoiDoiMK();" />
+                                    CssClass="form-control" autocomplete="new-password" oninput="_lastCheckedMKCu=''; anLoiDoiMK(true);" onblur="kiemTraMKCuAsync();" />
                                 <button type="button" class="btn btn-outline-secondary" tabindex="-1" onclick="toggleHienMatKhau('txtMKCu', this)" title="Hiện/Ẩn mật khẩu">
                                     <i class="bi bi-eye"></i>
                                 </button>
@@ -824,6 +750,8 @@
                     </div>
                     <div class="modal-footer">
                         <button type="button" class="btn btn-light border" id="btnHuyDoiMK" data-bs-dismiss="modal">Hủy</button>
+                        <asp:Button ID="btnKiemTraMKCu" runat="server" ClientIDMode="Static" Text="Check" style="display:none;"
+                            OnClick="btnKiemTraMKCu_Click" CausesValidation="false" UseSubmitBehavior="false" />
                         <asp:Button ID="btnLuuMatKhau" runat="server" Text="Cập nhật Mật khẩu" CssClass="btn btn-primary fw-bold"
                             OnClientClick="if (!kiemTraFormDoiMK()) return false;" OnClick="btnLuuMatKhau_Click" CausesValidation="false" UseSubmitBehavior="false" />
                     </div>

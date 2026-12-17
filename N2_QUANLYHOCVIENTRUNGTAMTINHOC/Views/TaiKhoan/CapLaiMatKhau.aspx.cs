@@ -1,5 +1,7 @@
 ﻿using System;
+using System.Data;
 using System.Data.SqlClient;
+using System.Text;
 using System.Web;
 using System.Web.UI.WebControls;
 using N2_QUANLYHOCVIENTRUNGTAMTINHOC.DAL;
@@ -23,7 +25,8 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.TaiKhoan
         {
             if (!LaAdmin)
             {
-                Response.Redirect("~/Dashboard.aspx", true);
+                Response.Redirect("~/Dashboard.aspx", false);
+                Context.ApplicationInstance.CompleteRequest();
                 return;
             }
 
@@ -36,6 +39,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.TaiKhoan
                 TabHienTai = "GV";
                 CapNhatGiaoDienTab();
                 TaiDuLieuTabHienTai();
+                TaiGoiYTimKiem();
             }
         }
 
@@ -48,10 +52,17 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.TaiKhoan
             btnTabHV.CssClass = !laGV ? "nav-link active fw-bold text-primary" : "nav-link fw-semibold text-secondary";
         }
 
+        private static string ThoatKyTuLike(string input)
+        {
+            if (string.IsNullOrEmpty(input)) return "";
+            return input.Replace("[", "[[]").Replace("%", "[%]").Replace("_", "[_]");
+        }
+
         private void TaiDuLieuTabHienTai()
         {
             string kw = txtTimKiem.Text.Trim();
-            SqlParameter[] p = { new SqlParameter("@kw", string.IsNullOrEmpty(kw) ? "" : "%" + kw + "%") };
+            string kwParam = string.IsNullOrEmpty(kw) ? "" : "%" + ThoatKyTuLike(kw) + "%";
+            SqlParameter[] p = { new SqlParameter("@kw", kwParam) };
 
             if (TabHienTai == "GV")
             {
@@ -79,6 +90,40 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.TaiKhoan
             }
         }
 
+        private void TaiGoiYTimKiem()
+        {
+            string sql = TabHienTai == "GV"
+                ? "SELECT TOP 50 magiangvien AS ma, hoten, dienthoai, ISNULL(email, '') AS email FROM GIANGVIEN ORDER BY magiangvien DESC"
+                : "SELECT TOP 50 mahocvien AS ma, hoten, dienthoai, ISNULL(email, '') AS email FROM HOCVIEN ORDER BY mahocvien DESC";
+
+            DataTable dt = kncsdl.DocDuLieu(sql);
+            StringBuilder sb = new StringBuilder();
+            foreach (DataRow r in dt.Rows)
+            {
+                string ma = Convert.ToString(r["ma"])?.Trim() ?? "";
+                string ten = Convert.ToString(r["hoten"])?.Trim() ?? "";
+                string sdt = Convert.ToString(r["dienthoai"])?.Trim() ?? "";
+                string email = Convert.ToString(r["email"])?.Trim() ?? "";
+                string phu = string.IsNullOrEmpty(email) ? sdt : (sdt + " - " + email);
+
+                sb.AppendFormat(
+                    "<button type=\"button\" class=\"list-group-item list-group-item-action py-2 px-2 small goi-y-item text-start\" data-value=\"{0}\"><strong>{1}</strong> - {2} <span class=\"text-muted\">({3})</span></button>",
+                    HttpUtility.HtmlAttributeEncode(ma),
+                    HttpUtility.HtmlEncode(ma),
+                    HttpUtility.HtmlEncode(ten),
+                    HttpUtility.HtmlEncode(phu));
+            }
+            litGoiYCapMK.Text = sb.ToString();
+        }
+
+        private void XoaTrangModalCapMK()
+        {
+            txtMKMoi.Text = "";
+            txtMKXacNhan.Text = "";
+            hfLoaiTK.Value = "";
+            hfMaTK.Value = "";
+        }
+
         private void HienThongBao(string msg, bool laLoi = false)
         {
             pnlThongBao.Visible = true;
@@ -91,19 +136,23 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.TaiKhoan
         protected void btnTabGV_Click(object sender, EventArgs e)
         {
             TabHienTai = "GV";
+            txtTimKiem.Text = "";
             gvGiangVien.PageIndex = 0;
             pnlThongBao.Visible = false;
             CapNhatGiaoDienTab();
             TaiDuLieuTabHienTai();
+            TaiGoiYTimKiem();
         }
 
         protected void btnTabHV_Click(object sender, EventArgs e)
         {
             TabHienTai = "HV";
+            txtTimKiem.Text = "";
             gvHocVien.PageIndex = 0;
             pnlThongBao.Visible = false;
             CapNhatGiaoDienTab();
             TaiDuLieuTabHienTai();
+            TaiGoiYTimKiem();
         }
 
         protected void btnTim_Click(object sender, EventArgs e)
@@ -121,6 +170,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.TaiKhoan
             gvHocVien.PageIndex = 0;
             pnlThongBao.Visible = false;
             TaiDuLieuTabHienTai();
+            TaiGoiYTimKiem();
         }
 
         protected void gvGiangVien_PageIndexChanging(object sender, GridViewPageEventArgs e)
@@ -146,7 +196,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.TaiKhoan
             string mkMoi = txtMKMoi.Text.Trim();
             string mkXN = txtMKXacNhan.Text.Trim();
 
-            if ((loai != "GV" && loai != "HV") || string.IsNullOrEmpty(ma))
+            if ((loai != "GV" && loai != "HV") || string.IsNullOrEmpty(ma) || ma.Length > 20)
             {
                 HienThongBao("Không xác định được tài khoản cần cấp lại mật khẩu!", true);
                 return;
@@ -164,6 +214,23 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.TaiKhoan
 
             try
             {
+                string sqlLaySDT = loai == "GV"
+                    ? "SELECT dienthoai FROM GIANGVIEN WHERE magiangvien=@ma"
+                    : "SELECT dienthoai FROM HOCVIEN WHERE mahocvien=@ma";
+                object sdtObj = kncsdl.LayGiaTriDon(sqlLaySDT, new[] { new SqlParameter("@ma", ma) });
+                if (sdtObj == null)
+                {
+                    HienThongBao("Không tìm thấy tài khoản để cập nhật mật khẩu!", true);
+                    return;
+                }
+
+                string sdt = Convert.ToString(sdtObj)?.Trim() ?? "";
+                if (!string.IsNullOrEmpty(sdt) && string.Equals(mkMoi, sdt, StringComparison.Ordinal))
+                {
+                    HienThongBao("Mật khẩu mới không được trùng Số điện thoại! Nếu muốn đặt về SĐT mặc định, hãy bấm nút 'Đặt về SĐT mặc định'.", true);
+                    return;
+                }
+
                 string sql = loai == "GV"
                     ? "UPDATE GIANGVIEN SET matkhau=@mk WHERE magiangvien=@ma"
                     : "UPDATE HOCVIEN SET matkhau=@mk WHERE mahocvien=@ma";
@@ -177,6 +244,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.TaiKhoan
                 {
                     string doiTuong = loai == "GV" ? "giảng viên" : "học viên";
                     kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), $"Cấp lại mật khẩu {doiTuong}", $"Mã: {ma}");
+                    XoaTrangModalCapMK();
                     HienThongBao($"Đã cấp lại mật khẩu mới cho {doiTuong} {ma} thành công!", false);
                 }
                 else
@@ -184,8 +252,9 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.TaiKhoan
                     HienThongBao("Không tìm thấy tài khoản để cập nhật mật khẩu!", true);
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), "Lỗi cấp lại MK", $"{loai}-{ma}: {ex.GetType().Name}");
                 HienThongBao("Có lỗi xảy ra khi cấp lại mật khẩu. Vui lòng thử lại!", true);
             }
         }
@@ -196,7 +265,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.TaiKhoan
 
             string loai = (hfLoaiTK.Value ?? "").Trim();
             string ma = (hfMaTK.Value ?? "").Trim();
-            if ((loai != "GV" && loai != "HV") || string.IsNullOrEmpty(ma))
+            if ((loai != "GV" && loai != "HV") || string.IsNullOrEmpty(ma) || ma.Length > 20)
             {
                 HienThongBao("Không xác định được tài khoản cần đặt lại mật khẩu!", true);
                 return;
@@ -207,8 +276,14 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.TaiKhoan
                 string sqlLaySDT = loai == "GV"
                     ? "SELECT dienthoai FROM GIANGVIEN WHERE magiangvien=@ma"
                     : "SELECT dienthoai FROM HOCVIEN WHERE mahocvien=@ma";
-                string sdt = kncsdl.LayGiaTriDon(sqlLaySDT, new[] { new SqlParameter("@ma", ma) })?.ToString().Trim() ?? "";
+                object sdtObj = kncsdl.LayGiaTriDon(sqlLaySDT, new[] { new SqlParameter("@ma", ma) });
+                if (sdtObj == null)
+                {
+                    HienThongBao("Không tìm thấy tài khoản cần đặt lại mật khẩu!", true);
+                    return;
+                }
 
+                string sdt = Convert.ToString(sdtObj)?.Trim() ?? "";
                 if (string.IsNullOrEmpty(sdt))
                 {
                     HienThongBao("Tài khoản này chưa có Số điện thoại nên không thể đặt về SĐT mặc định!", true);
@@ -225,11 +300,17 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC.Views.TaiKhoan
                 {
                     string doiTuong = loai == "GV" ? "giảng viên" : "học viên";
                     kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), $"Đặt lại MK mặc định {doiTuong}", $"Mã: {ma}");
+                    XoaTrangModalCapMK();
                     HienThongBao($"Đã đặt mật khẩu của {doiTuong} {ma} về SĐT mặc định ({sdt}). Người dùng sẽ được yêu cầu đổi MK khi đăng nhập!", false);
                 }
+                else
+                {
+                    HienThongBao("Không thể cập nhật mật khẩu mặc định cho tài khoản này!", true);
+                }
             }
-            catch
+            catch (Exception ex)
             {
+                kncsdl.GhiNhatKy(Session["TenDangNhap"]?.ToString(), "Lỗi đặt MK mặc định", $"{loai}-{ma}: {ex.GetType().Name}");
                 HienThongBao("Có lỗi khi đặt lại mật khẩu mặc định!", true);
             }
         }

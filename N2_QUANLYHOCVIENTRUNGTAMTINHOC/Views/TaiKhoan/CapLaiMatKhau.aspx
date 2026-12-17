@@ -28,10 +28,17 @@
         <h4 class="fw-bold mb-0 text-dark">
             <i class="bi bi-key-fill text-warning me-2"></i>Cấp lại Mật khẩu Giảng viên &amp; Học viên
         </h4>
-        <div class="d-flex gap-2">
-            <asp:TextBox ID="txtTimKiem" runat="server" CssClass="form-control form-control-sm" style="width: 260px;"
-                placeholder="Tìm mã, họ tên, SĐT hoặc email..." autocomplete="off" />
-            <asp:Button ID="btnTim" runat="server" Text="Tìm" CssClass="btn btn-sm btn-primary-gradient px-3" OnClick="btnTim_Click" />
+        <div class="d-flex gap-2 align-items-center">
+            <div class="position-relative" style="width: 280px;">
+                <asp:TextBox ID="txtTimKiem" runat="server" ClientIDMode="Static" TextMode="Search"
+                    CssClass="form-control form-control-sm" placeholder="Tìm mã, họ tên, SĐT hoặc email..."
+                    autocomplete="off" onfocus="this.select();" />
+                <div id="goiYCapMK" class="list-group shadow position-absolute w-100"
+                    style="top: 100%; left: 0; z-index: 1050; max-height: 210px; overflow-y: auto; display: none;">
+                    <asp:Literal ID="litGoiYCapMK" runat="server" />
+                </div>
+            </div>
+            <asp:Button ID="btnTim" runat="server" ClientIDMode="Static" Text="Tìm" CssClass="btn btn-sm btn-primary-gradient px-3" OnClick="btnTim_Click" />
             <asp:Button ID="btnLamMoi" runat="server" Text="Làm mới" CssClass="btn btn-sm btn-secondary" OnClick="btnLamMoi_Click" />
         </div>
     </div>
@@ -174,19 +181,23 @@ function moModalCapMK(loai, ma, hoTen, sdt) {
     document.getElementById('lblHoTenTK').innerText = hoTen;
     document.getElementById('lblSdtTK').innerText = sdt || '(Chưa có)';
 
-    ['txtMKMoi', 'txtMKXacNhan'].forEach(function (id) {
-        var inp = document.getElementById(id);
-        if (inp) { inp.value = ''; inp.type = 'password'; }
-    });
-
-    var el = document.getElementById('modalCapLaiMK');
-    if (el && window.bootstrap) {
-        window.bootstrap.Modal.getOrCreateInstance(el).show();
+    var modal = document.getElementById('modalCapLaiMK');
+    if (modal) {
+        ['txtMKMoi', 'txtMKXacNhan'].forEach(function (id) {
+            var inp = modal.querySelector('[id="' + id + '"]');
+            if (inp) { inp.value = ''; inp.type = 'password'; }
+        });
+        modal.querySelectorAll('.bi-eye-slash').forEach(function (i) {
+            i.classList.remove('bi-eye-slash');
+            i.classList.add('bi-eye');
+        });
+        if (window.bootstrap) window.bootstrap.Modal.getOrCreateInstance(modal).show();
     }
 }
 
 function toggleMKCapLai(inputId, btn) {
-    var inp = document.getElementById(inputId);
+    var modal = document.getElementById('modalCapLaiMK');
+    var inp = modal ? modal.querySelector('[id="' + inputId + '"]') : document.getElementById(inputId);
     if (!inp) return;
     var icon = btn.querySelector('i');
     if (inp.type === 'password') {
@@ -198,7 +209,93 @@ function toggleMKCapLai(inputId, btn) {
     }
 }
 
+function boDauTiengViet(str) {
+    return (str || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
+}
+
+function thietLapGoiYCapMK() {
+    var input = document.getElementById('txtTimKiem');
+    var list = document.getElementById('goiYCapMK');
+    var btn = document.getElementById('btnTim');
+    if (!input || !list || !btn || input.dataset.goiYBound === '1') return;
+    input.dataset.goiYBound = '1';
+
+    var items = list.querySelectorAll('.goi-y-item');
+
+    function locGoiY() {
+        var kw = boDauTiengViet(input.value.trim());
+        var coKetQua = false;
+        items.forEach(function (item) {
+            var text = boDauTiengViet(item.innerText);
+            if (kw !== '' && text.indexOf(kw) !== -1) {
+                item.style.display = 'block';
+                coKetQua = true;
+            } else {
+                item.style.display = 'none';
+            }
+        });
+        list.style.display = coKetQua ? 'block' : 'none';
+    }
+
+    input.addEventListener('input', function () {
+        if (this.value.trim() === '') {
+            list.style.display = 'none';
+            sessionStorage.setItem('focusSearch_CapMK', 'txtTimKiem');
+            btn.click();
+        } else {
+            locGoiY();
+        }
+    });
+
+    input.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            list.style.display = 'none';
+            sessionStorage.setItem('focusSearch_CapMK', 'txtTimKiem');
+            btn.click();
+        }
+    });
+
+    input.addEventListener('focus', function () {
+        if (this.value.trim() !== '') locGoiY();
+    });
+
+    items.forEach(function (item) {
+        item.addEventListener('mousedown', function (e) {
+            e.preventDefault();
+            input.value = this.getAttribute('data-value');
+            list.style.display = 'none';
+            sessionStorage.setItem('focusSearch_CapMK', 'txtTimKiem');
+            btn.click();
+        });
+    });
+
+    document.addEventListener('click', function (e) {
+        if (!input.contains(e.target) && !list.contains(e.target)) {
+            list.style.display = 'none';
+        }
+    });
+}
+
+window.addEventListener('load', function () {
+    var focusId = sessionStorage.getItem('focusSearch_CapMK');
+    if (focusId) {
+        var el = document.getElementById(focusId);
+        if (el) {
+            el.focus();
+            if (typeof el.selectionStart === 'number') el.selectionStart = el.selectionEnd = el.value.length;
+        }
+        sessionStorage.removeItem('focusSearch_CapMK');
+    }
+});
+
 window.addEventListener('DOMContentLoaded', function () {
+    thietLapGoiYCapMK();
+    if (window.Sys && Sys.WebForms && Sys.WebForms.PageRequestManager) {
+        Sys.WebForms.PageRequestManager.getInstance().add_endRequest(function () {
+            thietLapGoiYCapMK();
+        });
+    }
     setTimeout(function () {
         var tb = document.getElementById('pnlThongBao');
         if (tb && tb.style.display !== 'none') {

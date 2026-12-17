@@ -142,7 +142,7 @@
                                     <div class="d-flex gap-1">
                                         <asp:LinkButton ID="btnChon" runat="server" CommandName="ChonLop" CommandArgument='<%# Eval("malop") %>'
                                             CausesValidation="false"
-                                            Visible='<%# Session["Quyen"] != null && (Session["Quyen"].ToString() == "Admin" || Session["Quyen"].ToString() == "NhanVien") %>'
+                                            Visible='<%# Session["Quyen"] != null && (Session["Quyen"].ToString() == "Admin" || Session["Quyen"].ToString() == "NhanVien") && DuocPhepSuaLop(Eval("ngaykhaigiang"), Eval("dahuy")) %>'
                                             CssClass="btn btn-sm btn-outline-primary" title="Sửa Lớp & Đổi Lịch học"><i class="bi bi-pencil"></i></asp:LinkButton>
                                         
                                         <button type="button" class="btn btn-sm btn-outline-danger" title="Xóa Lớp"

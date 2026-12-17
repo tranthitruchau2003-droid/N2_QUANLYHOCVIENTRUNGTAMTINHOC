@@ -3,17 +3,23 @@ using System;
 using System.Configuration;
 using System.Data;
 using System.Data.SqlClient;
-using System.Web;
-using System.Web.UI;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Web;
+using System.Web.Caching;
+using System.Web.UI;
 using System.Web.UI.WebControls;
 
 namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
 {
     public partial class MasterPage : System.Web.UI.MasterPage
     {
+        private const int PBKDF2_ITERATIONS = 100000;
+        private const int SALT_SIZE = 16;
+        private const int HASH_SIZE = 32;
+
         public static string ChuanHoaQuyen(object rawQuyen)
         {
             string q = rawQuyen?.ToString().Trim() ?? "";
@@ -53,7 +59,6 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
 
         private void PhanQuyenMenu(string quyen)
         {
-            // Thiết lập hiển thị menu minh bạch và chính xác theo từng phân quyền
             bool isCapLaiMKMenu = (quyen == "Admin");
             bool isDashboard = (quyen == "Admin" || quyen == "NhanVien");
             bool isHocVienMenu = (quyen == "Admin" || quyen == "NhanVien");
@@ -66,7 +71,6 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
             bool isChungChiMenu = (quyen == "Admin" || quyen == "NhanVien" || quyen == "HocVien");
             bool isBaoCaoMenu = (quyen == "Admin" || quyen == "NhanVien");
             bool isCaiDatMenu = (quyen == "Admin");
-
 
             if (liDashboard != null) liDashboard.Visible = isDashboard;
             if (liHocVien != null) liHocVien.Visible = isHocVienMenu;
@@ -106,11 +110,38 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
                 TaiThongBaoChuongKyThi(quyen);
             }
 
-            // Không đăng ký lại script mở modal trong postback AJAX (modal đang mở sẵn)
             if (!LaAsyncPostBack() && Session["BatBuocDoiMK"] != null && (bool)Session["BatBuocDoiMK"])
             {
                 ScriptManager.RegisterStartupScript(this.Page, this.Page.GetType(), "force_change_pw",
                     "moModalDoiMKBatBuoc();", true);
+            }
+        }
+
+        protected void Page_PreRender(object sender, EventArgs e)
+        {
+            // Đảm bảo các nút Xuất Excel và Tải ảnh lên luôn chạy Full PostBack nếu MainContent nằm trong UpdatePanel
+            ScriptManager sm = ScriptManager.GetCurrent(this.Page);
+            if (sm != null && MainContent != null)
+            {
+                DangKyNutFullPostBack(MainContent, sm);
+            }
+        }
+
+        private void DangKyNutFullPostBack(Control parent, ScriptManager sm)
+        {
+            foreach (Control c in parent.Controls)
+            {
+                if (!string.IsNullOrEmpty(c.ID) &&
+                    (c.ID.StartsWith("btnXuat", StringComparison.OrdinalIgnoreCase) ||
+                     c.ID.Equals("btnXacNhanCK", StringComparison.OrdinalIgnoreCase) ||
+                     c.ID.Equals("btnXacNhanHoanTienAdmin", StringComparison.OrdinalIgnoreCase)))
+                {
+                    sm.RegisterPostBackControl(c);
+                }
+                if (c.HasControls())
+                {
+                    DangKyNutFullPostBack(c, sm);
+                }
             }
         }
 
@@ -120,7 +151,6 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
             return sm != null && sm.IsInAsyncPostBack;
         }
 
-        /// <summary>Chuyển trang an toàn cho cả postback thường lẫn postback AJAX.</summary>
         private void ChuyenTrang(string url)
         {
             if (LaAsyncPostBack())
@@ -147,15 +177,13 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
             {
                 HttpCookie myCookie = new HttpCookie("ASP.NET_SessionId", "");
                 myCookie.Expires = DateTime.Now.AddDays(-1);
+                myCookie.HttpOnly = true;
                 Response.Cookies.Add(myCookie);
             }
-            Response.Redirect("~/Login.aspx", true);
+            Response.Redirect("~/Login.aspx", false);
+            Context.ApplicationInstance.CompleteRequest();
         }
 
-        /// <summary>
-        /// Lấy mật khẩu hiện tại đang lưu trong CSDL (và SĐT mặc định với GV/HV).
-        /// Trả về false nếu không tìm thấy tài khoản.
-        /// </summary>
         private bool LayMatKhauHienTai(string quyen, string user, out string mkDangLuu, out string sdtMacDinh)
         {
             mkDangLuu = "";
@@ -189,6 +217,70 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
             return true;
         }
 
+        private string LayKeyGioiHanDoiMK(string user)
+        {
+            string ip = Request.UserHostAddress ?? "unknown";
+            return "PwCheckFail_" + (user ?? "").ToLowerInvariant() + "_" + ip;
+        }
+
+        private bool DaVuotGioiHanThuMKCu(string user, out int soLanSai)
+        {
+            string key = LayKeyGioiHanDoiMK(user);
+            soLanSai = HttpRuntime.Cache[key] != null ? (int)HttpRuntime.Cache[key] : 0;
+            return soLanSai >= 10;
+        }
+
+        private void TangSoLanSaiMKCu(string user, int soLanSaiHienTai)
+        {
+            string key = LayKeyGioiHanDoiMK(user);
+            HttpRuntime.Cache.Insert(key, soLanSaiHienTai + 1, null, DateTime.Now.AddMinutes(5), Cache.NoSlidingExpiration);
+        }
+
+        protected void btnKiemTraMKCu_Click(object sender, EventArgs e)
+        {
+            string user = Session["TenDangNhap"]?.ToString();
+            string quyen = ChuanHoaQuyen(Session["Quyen"]);
+            string mkCu = txtMKCu.Text.Trim();
+
+            if (string.IsNullOrEmpty(user) || string.IsNullOrEmpty(quyen) || string.IsNullOrEmpty(mkCu))
+            {
+                pnlLoiDoiMK.CssClass = "alert alert-danger py-2 small fw-semibold mb-2 d-none";
+                upLoiDoiMK.Update();
+                return;
+            }
+
+            int soLanSai;
+            if (DaVuotGioiHanThuMKCu(user, out soLanSai))
+            {
+                pnlLoiDoiMK.CssClass = "alert alert-danger py-2 small fw-semibold mb-2";
+                litLoiDoiMK.Text = HttpUtility.HtmlEncode("Bạn nhập sai mật khẩu hiện tại quá nhiều lần. Vui lòng thử lại sau 5 phút!");
+                upLoiDoiMK.Update();
+                return;
+            }
+
+            try
+            {
+                string mkDangLuu, sdtMacDinh;
+                if (!LayMatKhauHienTai(quyen, user, out mkDangLuu, out sdtMacDinh) || !MasterPage.KiemTraMatKhau(mkCu, mkDangLuu))
+                {
+                    TangSoLanSaiMKCu(user, soLanSai);
+                    pnlLoiDoiMK.CssClass = "alert alert-danger py-2 small fw-semibold mb-2";
+                    litLoiDoiMK.Text = HttpUtility.HtmlEncode("Mật khẩu hiện tại không chính xác!");
+                    upLoiDoiMK.Update();
+                    return;
+                }
+
+                HttpRuntime.Cache.Remove(LayKeyGioiHanDoiMK(user));
+                pnlLoiDoiMK.CssClass = "alert alert-danger py-2 small fw-semibold mb-2 d-none";
+                litLoiDoiMK.Text = "";
+                upLoiDoiMK.Update();
+            }
+            catch (Exception ex)
+            {
+                kncsdl.GhiNhatKy(user, "Lỗi kiểm tra MK cũ", ex.GetType().Name);
+            }
+        }
+
         protected void btnLuuMatKhau_Click(object sender, EventArgs e)
         {
             string user = Session["TenDangNhap"]?.ToString();
@@ -203,7 +295,14 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
                 return;
             }
 
-            // ----- 1. Kiểm tra dữ liệu nhập -----
+            int soLanSai;
+            if (DaVuotGioiHanThuMKCu(user, out soLanSai))
+            {
+                ThongBaoPopup("Bạn nhập sai mật khẩu hiện tại quá nhiều lần. Vui lòng thử lại sau 5 phút!", true, "txtMKCu");
+                return;
+            }
+
+            // 1. Kiểm tra dữ liệu nhập
             if (string.IsNullOrEmpty(mkCu)) { ThongBaoPopup("Vui lòng nhập Mật khẩu hiện tại!", true, "txtMKCu"); return; }
             if (string.IsNullOrEmpty(mkMoi)) { ThongBaoPopup("Vui lòng nhập Mật khẩu mới!", true, "txtMKMoi"); return; }
             if (mkMoi.Contains(" ")) { ThongBaoPopup("Mật khẩu mới không được chứa khoảng trắng!", true, "txtMKMoi"); return; }
@@ -214,7 +313,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
 
             try
             {
-                // ----- 2. KIỂM TRA MẬT KHẨU CŨ với CSDL -----
+                // 2. Kiểm tra mật khẩu cũ với CSDL
                 string mkDangLuu, sdtMacDinh;
                 if (!LayMatKhauHienTai(quyen, user, out mkDangLuu, out sdtMacDinh))
                 {
@@ -224,11 +323,11 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
 
                 if (!MasterPage.KiemTraMatKhau(mkCu, mkDangLuu))
                 {
+                    TangSoLanSaiMKCu(user, soLanSai);
                     ThongBaoPopup("Mật khẩu hiện tại không chính xác!", true, "txtMKCu");
                     return;
                 }
 
-                // GV/HV: mật khẩu mới không được trùng SĐT mặc định
                 if ((quyen == "GiangVien" || quyen == "HocVien")
                     && !string.IsNullOrEmpty(sdtMacDinh)
                     && string.Equals(mkMoi, sdtMacDinh, StringComparison.Ordinal))
@@ -237,7 +336,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
                     return;
                 }
 
-                // ----- 3. Cập nhật mật khẩu mới (Đã băm SHA256 an toàn) -----
+                // 3. Cập nhật mật khẩu mới (PBKDF2 có salt ngẫu nhiên)
                 string mkMaHoa = BamMatKhau(mkMoi);
                 int kq;
                 if (quyen == "GiangVien")
@@ -258,6 +357,7 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
 
                 if (kq > 0)
                 {
+                    HttpRuntime.Cache.Remove(LayKeyGioiHanDoiMK(user));
                     pnlLoiDoiMK.CssClass = "alert alert-danger py-2 small fw-semibold mb-2 d-none";
                     Session.Remove("BatBuocDoiMK");
                     kncsdl.GhiNhatKy(user, "Đổi mật khẩu", "Người dùng cập nhật mật khẩu mới");
@@ -271,36 +371,32 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
                     ThongBaoPopup("Không thể cập nhật mật khẩu lúc này. Vui lòng thử lại!", true);
                 }
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                kncsdl.GhiNhatKy(user, "Lỗi đổi mật khẩu", ex.GetType().Name);
                 ThongBaoPopup("Có lỗi xảy ra khi cập nhật mật khẩu. Vui lòng thử lại!", true);
             }
         }
 
-        /// <summary>
-        /// laLoiTrongModalDoiMK = true : hiện lỗi NGAY TRONG pop-up Đổi mật khẩu (pop-up giữ nguyên, không đóng/mở lại).
-        /// laLoiTrongModalDoiMK = false: hiện thông báo chung (vd: đổi mật khẩu thành công sau khi tải lại trang).
-        /// </summary>
         private void ThongBaoPopup(string msg, bool laLoiTrongModalDoiMK = false, string focusId = null)
         {
             if (laLoiTrongModalDoiMK)
             {
                 pnlLoiDoiMK.CssClass = "alert alert-danger py-2 small fw-semibold mb-2";
                 litLoiDoiMK.Text = HttpUtility.HtmlEncode(msg);
+                upLoiDoiMK.Update();
 
                 if (LaAsyncPostBack())
                 {
-                    // Chỉ vùng báo lỗi được cập nhật; đưa con trỏ vào ô cần sửa
                     if (!string.IsNullOrEmpty(focusId))
                     {
                         string fid = HttpUtility.JavaScriptStringEncode(focusId);
                         ScriptManager.RegisterStartupScript(this.Page, this.Page.GetType(), "mk_focus_" + Guid.NewGuid().ToString("N"),
-                            $"(function(){{ var e = document.getElementById('{fid}'); if (e) {{ e.focus(); if (e.select) e.select(); }} }})();", true);
+                            $"(function(){{ var e = (typeof layInputModalDoiMK === 'function') ? layInputModalDoiMK('{fid}') : document.getElementById('{fid}'); if (e) {{ e.focus(); if (e.select) e.select(); }} }})();", true);
                     }
                     return;
                 }
 
-                // Dự phòng khi không phải postback AJAX: mở lại modal kèm thông báo lỗi
                 string boolBatBuocLoi = (Session["BatBuocDoiMK"] != null && (bool)Session["BatBuocDoiMK"]) ? "true" : "false";
                 ScriptManager.RegisterStartupScript(this.Page, this.Page.GetType(), "mk_msg_" + Guid.NewGuid().ToString("N"),
                     $"hienThiThongBaoMaster('{HttpUtility.JavaScriptStringEncode(msg)}', true, {boolBatBuocLoi});", true);
@@ -314,22 +410,72 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
             ScriptManager.RegisterStartupScript(this.Page, this.Page.GetType(), "mk_msg_" + Guid.NewGuid().ToString("N"), script, true);
         }
 
+        /// <summary>Băm mật khẩu bằng PBKDF2-HMAC-SHA256 kèm salt ngẫu nhiên 16 byte.</summary>
         public static string BamMatKhau(string plainText)
         {
             if (string.IsNullOrEmpty(plainText)) return "";
-            using (var sha = System.Security.Cryptography.SHA256.Create())
+            byte[] salt = new byte[SALT_SIZE];
+            using (var rng = RandomNumberGenerator.Create())
             {
-                byte[] bytes = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes("TTTH_NSV_2026_" + plainText));
+                rng.GetBytes(salt);
+            }
+            using (var pbkdf2 = new Rfc2898DeriveBytes(plainText, salt, PBKDF2_ITERATIONS, HashAlgorithmName.SHA256))
+            {
+                byte[] hash = pbkdf2.GetBytes(HASH_SIZE);
+                return $"PBKDF2${PBKDF2_ITERATIONS}${Convert.ToBase64String(salt)}${Convert.ToBase64String(hash)}";
+            }
+        }
+
+        private static string BamSHA256Cu(string plainText)
+        {
+            using (var sha = SHA256.Create())
+            {
+                byte[] bytes = sha.ComputeHash(Encoding.UTF8.GetBytes("TTTH_NSV_2026_" + plainText));
                 return "SHA256$" + BitConverter.ToString(bytes).Replace("-", "");
             }
         }
 
+        private static bool SoSanhMangAnToan(byte[] a, byte[] b)
+        {
+            if (a == null || b == null || a.Length != b.Length) return false;
+            int diff = 0;
+            for (int i = 0; i < a.Length; i++) diff |= a[i] ^ b[i];
+            return diff == 0;
+        }
+
+        private static bool SoSanhChuoiAnToan(string a, string b)
+        {
+            if (a == null || b == null) return false;
+            return SoSanhMangAnToan(Encoding.UTF8.GetBytes(a), Encoding.UTF8.GetBytes(b));
+        }
+
+        /// <summary>Xác thực mật khẩu, hỗ trợ cả chuẩn mới PBKDF2$ và tương thích ngược SHA256$ / mật khẩu cũ.</summary>
         public static bool KiemTraMatKhau(string plainText, string storedPassword)
         {
             if (string.IsNullOrEmpty(plainText) || string.IsNullOrEmpty(storedPassword)) return false;
+
+            if (storedPassword.StartsWith("PBKDF2$", StringComparison.Ordinal))
+            {
+                string[] parts = storedPassword.Split('$');
+                if (parts.Length != 4) return false;
+                if (!int.TryParse(parts[1], out int iterations) || iterations < 10000) return false;
+                try
+                {
+                    byte[] salt = Convert.FromBase64String(parts[2]);
+                    byte[] expectedHash = Convert.FromBase64String(parts[3]);
+                    using (var pbkdf2 = new Rfc2898DeriveBytes(plainText, salt, iterations, HashAlgorithmName.SHA256))
+                    {
+                        byte[] actualHash = pbkdf2.GetBytes(expectedHash.Length);
+                        return SoSanhMangAnToan(actualHash, expectedHash);
+                    }
+                }
+                catch { return false; }
+            }
+
             if (storedPassword.StartsWith("SHA256$", StringComparison.Ordinal))
-                return string.Equals(BamMatKhau(plainText), storedPassword, StringComparison.Ordinal);
-            return string.Equals(plainText, storedPassword, StringComparison.Ordinal); // Tương thích tài khoản cũ
+                return SoSanhChuoiAnToan(BamSHA256Cu(plainText), storedPassword);
+
+            return SoSanhChuoiAnToan(plainText, storedPassword);
         }
 
         private DateTime TinhNgayKetThucLopMaster(DateTime ngayBatDau, string thoiGianHoc, string thuHoc)
@@ -367,10 +513,11 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
                 int tongTB = 0;
                 string urlKyThi = ResolveUrl("~/Views/KyThi/QuanLyKyThi.aspx");
 
-                // 1. Lớp sắp kết thúc trong 14 ngày tới nhưng chưa tạo kỳ thi
+                // 1. Gộp kiểm tra đã tạo kỳ thi ngay trong 1 truy vấn SQL (xóa lỗi N+1 query)
                 string sqlLop = @"SELECT l.malop, l.tenlop, l.makhoahoc, kh.tenkhoahoc, kh.thoigianhoc, l.ngaykhaigiang,
                                          ISNULL((SELECT TOP 1 lh.thu FROM LICHHOC lh WHERE lh.malop = l.malop), N'Thứ 2, 4, 6') AS thuhoc,
-                                         (SELECT COUNT(*) FROM DANGKY dk WHERE dk.malop = l.malop) AS siso
+                                         (SELECT COUNT(*) FROM DANGKY dk WHERE dk.malop = l.malop) AS siso,
+                                         CASE WHEN EXISTS (SELECT 1 FROM KYTHI kt WHERE kt.makhoahoc = l.makhoahoc AND kt.ngaythi >= l.ngaykhaigiang) THEN 1 ELSE 0 END AS daCoKyThi
                                   FROM LOPHOC l
                                   JOIN KHOAHOC kh ON l.makhoahoc = kh.makhoahoc
                                   WHERE ISNULL(l.dahuy, 0) = 0 AND l.ngaykhaigiang IS NOT NULL";
@@ -378,37 +525,31 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
 
                 foreach (DataRow r in dtLop.Rows)
                 {
-                    if (Convert.ToInt32(r["siso"]) == 0) continue;
+                    if (Convert.ToInt32(r["siso"]) == 0 || Convert.ToInt32(r["daCoKyThi"]) == 1) continue;
                     DateTime ngayKG = Convert.ToDateTime(r["ngaykhaigiang"]).Date;
                     DateTime ngayKT = TinhNgayKetThucLopMaster(ngayKG, r["thoigianhoc"]?.ToString() ?? "", r["thuhoc"]?.ToString() ?? "");
                     int conLai = (ngayKT - DateTime.Today).Days;
 
                     if (conLai <= 14 && conLai >= -7)
                     {
-                        int daCo = Convert.ToInt32(kncsdl.LayGiaTriDon(
-                            "SELECT COUNT(*) FROM KYTHI WHERE makhoahoc=@kh AND ngaythi >= @kg",
-                            new[] { new SqlParameter("@kh", r["makhoahoc"].ToString()), new SqlParameter("@kg", ngayKG) }));
-                        if (daCo == 0)
-                        {
-                            tongTB++;
-                            string hanText = conLai > 0 ? $"Còn {conLai} ngày" : (conLai == 0 ? "Kết thúc hôm nay" : "Đã kết thúc");
-                            sb.AppendFormat(@"
-                                <li>
-                                    <a class='dropdown-item py-2 border-bottom text-wrap' href='{0}'>
-                                        <div class='d-flex justify-content-between align-items-center mb-1'>
-                                            <span class='badge bg-danger'>Chưa tạo kỳ thi</span>
-                                            <small class='text-danger fw-semibold'>{1}</small>
-                                        </div>
-                                        <div class='fw-semibold small'>{2} ({3})</div>
-                                        <small class='text-muted'>Khóa: {4} | KT: {5:dd/MM/yyyy}</small>
-                                    </a>
-                                </li>",
-                                urlKyThi, hanText,
-                                HttpUtility.HtmlEncode(r["tenlop"].ToString()),
-                                HttpUtility.HtmlEncode(r["malop"].ToString()),
-                                HttpUtility.HtmlEncode(r["tenkhoahoc"].ToString()),
-                                ngayKT);
-                        }
+                        tongTB++;
+                        string hanText = conLai > 0 ? $"Còn {conLai} ngày" : (conLai == 0 ? "Kết thúc hôm nay" : "Đã kết thúc");
+                        sb.AppendFormat(@"
+                            <li>
+                                <a class='dropdown-item py-2 border-bottom text-wrap' href='{0}'>
+                                    <div class='d-flex justify-content-between align-items-center mb-1'>
+                                        <span class='badge bg-danger'>Chưa tạo kỳ thi</span>
+                                        <small class='text-danger fw-semibold'>{1}</small>
+                                    </div>
+                                    <div class='fw-semibold small'>{2} ({3})</div>
+                                    <small class='text-muted'>Khóa: {4} | KT: {5:dd/MM/yyyy}</small>
+                                </a>
+                            </li>",
+                            urlKyThi, hanText,
+                            HttpUtility.HtmlEncode(r["tenlop"]?.ToString() ?? ""),
+                            HttpUtility.HtmlEncode(r["malop"]?.ToString() ?? ""),
+                            HttpUtility.HtmlEncode(r["tenkhoahoc"]?.ToString() ?? ""),
+                            ngayKT);
                     }
                 }
 
@@ -439,8 +580,8 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
                             </a>
                         </li>",
                         urlKyThi, hanText,
-                        HttpUtility.HtmlEncode(r["makythi"].ToString()),
-                        HttpUtility.HtmlEncode(r["tenkhoahoc"].ToString()),
+                        HttpUtility.HtmlEncode(r["makythi"]?.ToString() ?? ""),
+                        HttpUtility.HtmlEncode(r["tenkhoahoc"]?.ToString() ?? ""),
                         ngayThi);
                 }
 
@@ -456,39 +597,12 @@ namespace N2_QUANLYHOCVIENTRUNGTAMTINHOC
                     litDanhSachThongBao.Text = sb.ToString();
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                kncsdl.GhiNhatKy("System", "Lỗi tải chuông kỳ thi", ex.GetType().Name);
                 lblSoThongBao.Visible = false;
                 litDanhSachThongBao.Text = "<li class='dropdown-item text-danger small text-center py-2'>Không tải được thông báo.</li>";
             }
         }
-
-        protected void Page_PreRender(object sender, EventArgs e)
-        {
-            ScriptManager sm = ScriptManager.GetCurrent(this.Page);
-            if (sm != null && MainContent != null)
-            {
-                DangKyNutFullPostBack(MainContent, sm);
-            }
-        }
-
-        private void DangKyNutFullPostBack(Control parent, ScriptManager sm)
-        {
-            foreach (Control c in parent.Controls)
-            {
-                if (!string.IsNullOrEmpty(c.ID) &&
-                    (c.ID.StartsWith("btnXuat", StringComparison.OrdinalIgnoreCase) ||
-                     c.ID.Equals("btnXacNhanCK", StringComparison.OrdinalIgnoreCase) ||
-                     c.ID.Equals("btnXacNhanHoanTienAdmin", StringComparison.OrdinalIgnoreCase)))
-                {
-                    sm.RegisterPostBackControl(c);
-                }
-                if (c.HasControls())
-                {
-                    DangKyNutFullPostBack(c, sm);
-                }
-            }
-        }
-
     }
 }
